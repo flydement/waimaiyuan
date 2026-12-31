@@ -1,7 +1,9 @@
-import type { CustomerSceneId, ShopSceneId } from '../cast';
+import type { CustomerPhotoId, CustomerSceneId, ShopSceneId } from '../cast';
+import { EXTRA_JOURNEY_EVENTS } from './extraEvents';
+import { FUNNY_JOURNEY_EVENTS } from './funnyEvents';
 
 export type JourneyEventStage = 'street' | 'shop' | 'community' | 'home';
-export type JourneyEventTag = '中途插曲' | '店里小插曲' | '门口小状况';
+export type JourneyEventTag = '中途插曲' | '店里小插曲' | '门口小状况' | '啼笑皆非';
 export type JourneyWeather = 'clear' | 'breeze' | 'rain';
 
 export interface JourneyEventChoice {
@@ -9,6 +11,12 @@ export interface JourneyEventChoice {
   result: string;
   warmth?: number;
   note?: string;
+  /** 这一步大约花几分钟，越久餐越凉。不写按 3 分钟算。 */
+  minutes?: number;
+  /** 用心程度，攒够了更容易拿五星。 */
+  care?: number;
+  /** 路上洒出来的风险，0~1。 */
+  risk?: number;
 }
 
 export interface JourneyEvent {
@@ -19,6 +27,8 @@ export interface JourneyEvent {
   speaker: 'rider' | 'merchant' | 'customer' | 'guard';
   shopScenes?: ShopSceneId[];
   customerScenes?: CustomerSceneId[];
+  /** 只在这几种顾客立绘时出现，免得「孙子」「女儿」这类台词落到不合适的人身上。 */
+  customerPhotos?: CustomerPhotoId[];
   periods?: Array<'noon' | 'evening'>;
   weather?: JourneyWeather[];
   noteIncludes?: string;
@@ -46,7 +56,7 @@ export const JOURNEY_EVENTS: JourneyEvent[] = [
         note: '客户在洗澡，把餐放上鞋柜并拍照告知',
       },
       {
-        label: '回复没事，在门口多等两分钟亲手递热饭',
+        label: '回复没事，在门口多等两分钟亲手递热饭', minutes: 2, care: 1,
         result: '你靠着墙等了两分钟。门开了一条缝，{customer}头发还滴着水，双手接过还热着的{dish}：「真的不好意思，还好你愿意等。」',
         warmth: 3,
         note: '客户在洗澡，在门口多等两分钟亲手递上热饭',
@@ -65,17 +75,18 @@ export const JOURNEY_EVENTS: JourneyEvent[] = [
     tag: '店里小插曲',
     title: '店铺爆单现炒',
     speaker: 'merchant',
+    shopScenes: ['shop_noodle'],
     priority: 40,
     text: '{merchant}的出餐口贴满了小票。{owner}一边翻锅一边喊：「这单还要再炒两分钟！你是搭把手打包，还是等刚出锅的这一份？」',
     choices: [
       {
-        label: '洗洗手，帮忙打包旁边几单',
+        label: '洗洗手，帮忙打包旁边几单', minutes: 4,
         result: '你套好袋子、贴好小票。{owner}把刚出锅的{dish}先递给你：「手脚麻利，这单给你保温袋。」',
         warmth: 2,
         note: '店里爆单时搭了把手打包',
       },
       {
-        label: '不催，等这一份刚出锅',
+        label: '不催，等这一份刚出锅', minutes: 2, care: 1,
         result: '锅铲响了两声。{owner}揭开盖子：「刚离火，趁热送。」你把还烫手的{dish}放进餐箱。',
         warmth: 2,
         note: '等了一份刚出锅的热菜',
@@ -90,16 +101,16 @@ export const JOURNEY_EVENTS: JourneyEvent[] = [
     speaker: 'rider',
     weather: ['rain', 'breeze'],
     priority: 35,
-    text: '骑到半路，一阵急雨砸下来，路边洒水车也刚过去，地面亮晶晶的。餐箱还热着，你得选一条不容易湿的路。',
+    text: '骑到半路，一阵急雨砸下来，地面一下子亮晶晶的。餐箱还热着，你得选一条不容易湿的路。',
     choices: [
       {
-        label: '给餐箱盖上雨罩，继续往前',
+        label: '给餐箱盖上雨罩，继续往前', minutes: 2, care: 1,
         result: '雨罩扣紧了。雨点打在箱盖上噼啪响，{dish}还是干的。',
         warmth: 1,
         note: '阵雨里给餐箱盖上了雨罩',
       },
       {
-        label: '拐进骑楼屋檐，贴着墙根走',
+        label: '拐进骑楼屋檐，贴着墙根走', minutes: 3,
         result: '骑楼下几乎不湿鞋。你把车把扶稳，听着雨从瓦沿滴下来。',
         warmth: 2,
         note: '阵雨时改走骑楼屋檐',
@@ -115,8 +126,8 @@ export const JOURNEY_EVENTS: JourneyEvent[] = [
     periods: ['noon'],
     text: '午后的洒水车慢悠悠开过，路面反光。前面有积水，旁边骑楼底却还干着。',
     choices: [
-      { label: '减速绕开积水', result: '车轮没有溅起水花。餐袋仍旧干净。', warmth: 1, note: '绕开了洒水后的积水' },
-      { label: '改走骑楼底', result: '骑楼里凉快，也避开了水雾。你比原计划只晚了一小会儿。', warmth: 1, note: '洒水车过后改走骑楼底' },
+      { label: '减速绕开积水', minutes: 2, result: '车轮没有溅起水花。餐袋仍旧干净。', warmth: 1, note: '绕开了洒水后的积水' },
+      { label: '改走骑楼底', minutes: 3, result: '骑楼里凉快，也避开了水雾。你比原计划只晚了一小会儿。', warmth: 1, note: '洒水车过后改走骑楼底' },
     ],
   },
   {
@@ -127,7 +138,7 @@ export const JOURNEY_EVENTS: JourneyEvent[] = [
     speaker: 'guard',
     customerScenes: ['customer_home', 'customer_villa'],
     priority: 72,
-    text: '{building}的门岗亮着灯。老张抬手：「外卖登记一下，哪一栋、找谁？」闸机还没开。他看了你一眼，又补一句：「雨天路滑，箱子抱稳。」',
+    text: '{building}的门岗亮着灯。老张抬手：「外卖登记一下，哪一栋、找谁？」闸机还没开。他看了你一眼，又补一句：「楼道刚拖过地，箱子抱稳。」',
     choices: [
       { label: '一项一项配合登记', result: '保安看了眼单号，抬杆放行：「电梯在右手，慢走。」', warmth: 1, note: '在小区门岗做了登记' },
       { label: '打电话请客户跟门岗说一声', result: '{customer}在电话里跟老张确认了房号。闸机滴的一声开了。老张挥挥手：「去吧，电梯在右手。」', warmth: 2, note: '请客户协助通过了门禁' },
@@ -171,7 +182,7 @@ export const JOURNEY_EVENTS: JourneyEvent[] = [
     text: '细雨把霓虹揉进路面。车把有点凉，餐箱却还稳。前面的店招在雨幕里一闪一闪。',
     choices: [
       { label: '放慢车速，贴着骑楼往前', result: '雨丝斜斜打在肩上。你把箱子扶正，听见自己的呼吸比平时清楚。', warmth: 1, note: '细雨里放慢车速，贴着骑楼往前' },
-      { label: '给餐箱再扣一层雨罩', result: '雨罩扣紧了。雨点打在箱盖上，里面的东西仍旧干着。', warmth: 2, note: '细雨里给餐箱扣上了雨罩' },
+      { label: '给餐箱再扣一层雨罩', minutes: 2, care: 1, result: '雨罩扣紧了。雨点打在箱盖上，里面的东西仍旧干着。', warmth: 2, note: '细雨里给餐箱扣上了雨罩' },
     ],
   },
   {
@@ -208,10 +219,11 @@ export const JOURNEY_EVENTS: JourneyEvent[] = [
     tag: '中途插曲',
     title: '电梯维修爬楼',
     speaker: 'rider',
+    customerScenes: ['customer_home', 'customer_office', 'customer_dorm'],
     text: '电梯门口贴着黄条：「检修中，请走楼梯。」{building}的楼道灯一盏盏亮着，餐还是热的。',
     choices: [
-      { label: '护着餐箱，一层层爬上去', result: '爬到门口时你喘了口气。袋子没有洒，温度也还在。', warmth: 2, note: '电梯维修时爬楼把热饭送上去' },
-      { label: '先给客户发消息，请对方到楼梯口接一下', result: '{customer}回：「我下来一半接你。」你们在转角完成了交接。', warmth: 2, note: '电梯维修时请客户到楼梯口交接' },
+      { label: '护着餐箱，一层层爬上去', minutes: 5, risk: 0.15, result: '爬到门口时你喘了口气。袋子没有洒，温度也还在。', warmth: 2, note: '电梯维修时爬楼把热饭送上去' },
+      { label: '先给客户发消息，请对方到楼梯口接一下', minutes: 2, result: '{customer}回：「我下来一半接你。」你们在转角完成了交接。', warmth: 2, note: '电梯维修时请客户到楼梯口交接' },
     ],
   },
   {
@@ -231,7 +243,7 @@ export const JOURNEY_EVENTS: JourneyEvent[] = [
         note: '客户开会，把餐放前台并拍照通知',
       },
       {
-        label: '在休息区等会议结束再亲手递上',
+        label: '在休息区等会议结束再亲手递上', minutes: 6, care: 1,
         result: '十来分钟后会议室门开了。{customer}快步过来：「让你久等了，还热着，太好了。」',
         warmth: 3,
         note: '等到客户散会后亲手递上热饭',
@@ -244,6 +256,7 @@ export const JOURNEY_EVENTS: JourneyEvent[] = [
     tag: '门口小状况',
     title: '宝宝刚睡着',
     speaker: 'customer',
+    customerPhotos: ['customer_mom'],
     customerScenes: ['customer_home', 'customer_villa'],
     priority: 70,
     text: '门上贴着一张小纸条：「宝宝刚睡着，请别按门铃。」屋里很安静。{customer}大概就在门后。',
@@ -326,10 +339,12 @@ export const JOURNEY_EVENTS: JourneyEvent[] = [
     periods: ['evening'],
     text: '傍晚的夜市刚支起摊。人流从你车把两边涌过，烤串的烟把路灯熏成暖黄色。',
     choices: [
-      { label: '下车推行，给人流让路', result: '你护着餐箱慢慢穿过。有人侧身让出一条缝。', warmth: 1, note: '夜市人流里下车推行' },
-      { label: '绕到后巷，避开最挤的一段', result: '后巷安静许多。油烟淡了，车铃也清楚了。', warmth: 1, note: '绕开夜市最挤的一段' },
+      { label: '下车推行，给人流让路', minutes: 3, result: '你护着餐箱慢慢穿过。有人侧身让出一条缝。', warmth: 1, note: '夜市人流里下车推行' },
+      { label: '绕到后巷，避开最挤的一段', minutes: 2, result: '后巷安静许多。油烟淡了，车铃也清楚了。', warmth: 1, note: '绕开夜市最挤的一段' },
     ],
   },
+  ...EXTRA_JOURNEY_EVENTS,
+  ...FUNNY_JOURNEY_EVENTS,
 ];
 
 export const JOURNEY_EVENT: Record<string, JourneyEvent> = Object.fromEntries(JOURNEY_EVENTS.map((e) => [e.id, e]));

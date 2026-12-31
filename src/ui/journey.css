@@ -273,6 +273,7 @@
   background: #fff4e2;
   line-height: 1.7;
   border-radius: 0 12px 12px 0;
+  white-space: pre-line;
 }
 .warm-btn {
   margin-top: 14px;
@@ -283,6 +284,46 @@
   font-weight: 700;
 }
 .warm-btn.ghost { background: transparent; color: #3a2a22; border: 1px solid rgba(58, 42, 32, 0.28); }
+.warm-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* 选项下面的小提示：省时、更用心、可能颠洒…… */
+.choice-list button { display: grid; gap: 3px; }
+.choice-hints { font-style: normal; font-size: 11px; color: #9a6a3a; letter-spacing: 0.04em; }
+
+/* 订单条上的餐品状态 */
+.quality-meter { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; margin-top: 4px; font-size: 11px; color: #6a5344; }
+.quality-meter i { display: block; height: 6px; border-radius: 999px; background: #efe3cf; overflow: hidden; }
+.quality-meter i b { display: block; height: 100%; border-radius: 999px; transition: width 0.4s ease; }
+.quality-meter i b.hot { background: #d4533e; }
+.quality-meter i b.warm { background: #e0a84a; }
+.quality-meter i b.cool { background: #8aa7c4; }
+
+/* 站点：今日小目标、站里添置、骑手特长和体力 */
+.station-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-top: 14px; }
+.goal-card { display: grid; gap: 2px; padding: 10px 14px; border-radius: 16px; background: #fff6e8; border: 1px solid rgba(201, 132, 42, 0.35); text-align: left; color: #3a2a22; }
+.goal-card b { font-size: 15px; }
+.goal-card span:last-child { font-size: 12px; color: #6a5344; }
+.goal-card.done { background: #eef6e8; border-color: rgba(63, 154, 88, 0.4); }
+.goal-card.shop-entry { cursor: pointer; font: inherit; }
+.skill-tag { font-style: normal; font-size: 11px; color: #9a6a3a; }
+.stamina { display: flex; gap: 3px; justify-content: center; }
+.stamina b { width: 8px; height: 8px; border-radius: 999px; background: #e4d6c0; }
+.stamina b.full { background: #3f9a58; }
+.rider-pick button.tired { opacity: 0.7; }
+.rider-pick button.tired .skill-tag::after { content: ' · 累了'; color: #b5583c; }
+.rider-hint { margin: 8px 0 0; font-size: 13px; color: #6a5344; }
+.order-pay { font-size: 12px; color: #9a6a3a; }
+.journal-stats { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 10px 0; font-size: 14px; color: #6a5344; }
+.journal-stats b { color: #3a2a22; }
+
+/* 站里添置 */
+.upgrade-list { display: grid; gap: 10px; margin-top: 14px; }
+.upgrade-card { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 16px; background: #fffaf3; border: 1px solid rgba(58, 42, 32, 0.14); }
+.upgrade-card b { display: block; color: #3a2a22; }
+.upgrade-card span, .upgrade-card em { display: block; font-style: normal; font-size: 12px; color: #6a5344; }
+.upgrade-card em { color: #9a8670; margin-top: 2px; }
+.upgrade-card .warm-btn { margin-top: 0; white-space: nowrap; }
+.upgrade-card.owned { opacity: 0.75; }
 .empty-orders { margin-top: 14px; color: #6a5344; }
 .journal-panel ul { list-style: none; padding: 0; margin: 16px 0; display: grid; gap: 10px; }
 .journal-panel li { padding: 12px; border-radius: 14px; background: #fffaf3; border: 1px solid rgba(58, 42, 32, 0.14); display: grid; gap: 2px; }

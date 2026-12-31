@@ -8,9 +8,13 @@ import {
 import { ALBUM_PEOPLE } from '../src/engine/album';
 import { ERRAND_STORIES, HOTEL, HOSPITAL, BAR, PARK, SPECIAL_MERCHANTS } from '../src/engine/errands';
 import { JOURNEY_EVENTS } from '../src/engine/content/journeyEvents';
+import { MERCHANT_TALK } from '../src/engine/content/merchantTalks';
+import { REGULAR_ARC } from '../src/engine/content/regularArcs';
+import { UPGRADE } from '../src/engine/progress';
 import {
-  acceptOrder, choose, closeDay, continueBeat, currentWeather, customerScene, deserializeJourney, newJourney, nextJourneyDay,
-  openStation, orderCustomerScene, orderShopScene, serializeJourney, shopScene, todayOrders,
+  acceptOrder, buyUpgrade, canBuyUpgrade, choose, closeDay, continueBeat, currentWeather, customerScene, deserializeJourney,
+  nameFitsPhoto, newJourney, nextJourneyDay, openStation, orderCustomerScene, orderShopScene, riderMaxStamina, riderTired,
+  serializeJourney, shopScene, todayOrders,
   type JourneyState,
 } from '../src/engine/journey';
 
@@ -401,5 +405,130 @@ describe('天气、图鉴与新故事线', () => {
       if (hit.size === 4) break;
     }
     expect([...hit].sort()).toEqual(['bar', 'hospital', 'pet', 'proposal']);
+  });
+});
+
+const FOOD_SHOP_SCENE_LIST: string[] = ['shop_noodle', 'shop_tea', 'shop_bbq', 'shop_bakery', 'shop_mart'];
+
+describe('剧情和人物对得上', () => {
+  it('写到炒锅、颠勺的店里事件只会出现在小馆或烧烤摊', () => {
+    for (const ev of JOURNEY_EVENTS.filter((e) => e.stage === 'shop')) {
+      const text = [ev.text, ...ev.choices.map((c) => c.result)].join('');
+      if (/炒|锅|颠勺/.test(text)) {
+        expect(ev.shopScenes, ev.id).toBeTruthy();
+        for (const sc of ev.shopScenes!) expect(['shop_noodle', 'shop_bbq'], ev.id).toContain(sc);
+      }
+    }
+    expect(JOURNEY_EVENTS.find((e) => e.id === 'shop_rush')?.shopScenes).toEqual(['shop_noodle']);
+  });
+
+  it('每家餐饮店都有自己的取餐对话', () => {
+    for (const m of MERCHANTS) {
+      if (!FOOD_SHOP_SCENE_LIST.includes(shopScene(m.id) as string)) continue;
+      expect(MERCHANT_TALK[m.id], m.id).toBeTruthy();
+      expect(MERCHANT_TALK[m.id].choices.length, m.id).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('急件收件人的称呼和立绘性别一致', () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      let s = openStation(newJourney(seed, '阿远', 'a'), 'noon');
+      for (const o of s.orders) expect(nameFitsPhoto(o.customer, o.customerPhotoId), `${seed} ${o.customer} ${o.customerPhotoId}`).toBe(true);
+      s = openStation(s, 'evening');
+      for (const o of s.orders) expect(nameFitsPhoto(o.customer, o.customerPhotoId), `${seed} ${o.customer} ${o.customerPhotoId}`).toBe(true);
+    }
+  });
+
+  it('带台词限制的门口事件只落到合适的人身上', () => {
+    expect(JOURNEY_EVENTS.find((e) => e.id === 'home_elder_phone')?.customerPhotos).toEqual(['customer_elder']);
+    expect(JOURNEY_EVENTS.find((e) => e.id === 'baby_sleep')?.customerPhotos).toEqual(['customer_mom']);
+    expect(JOURNEY_EVENTS.find((e) => e.id === 'elevator_repair')?.customerScenes).not.toContain('customer_park');
+  });
+
+  it('熟客都有三段故事和对得上的立绘，没有立绘的熟客不进池', () => {
+    for (const [id, arc] of Object.entries(REGULAR_ARC)) {
+      expect(arc.chapters, id).toHaveLength(3);
+      expect(portraitUrl(arc.photo), id).toBeTruthy();
+    }
+    expect(REGULAR_ARC.r_worker).toBeFalsy();
+    expect(REGULAR_ARC.r_kid.displayName).toBe('豆豆妈妈');
+  });
+});
+
+describe('玩法：评价、体力、添置、小目标与结局', () => {
+  it('送完一单会拿到星级评价和配送费', () => {
+    let s = openStation(newJourney(7, '阿远', 'a'), 'noon');
+    expect(s.money).toBe(0);
+    expect(s.goal).toBeTruthy();
+    s = acceptOrder(s, s.orders[0].id);
+    expect(s.current?.quality).toBe(100);
+    s = playUntil(s, 'home');
+    s = choose(s, 0);
+    expect(s.pendingResult).toContain('顾客评价');
+    expect(s.lastRating?.stars).toBeGreaterThanOrEqual(1);
+    s = continueBeat(s);
+    expect(s.stage).toBe('station');
+    expect(s.money).toBeGreaterThanOrEqual(8);
+    expect(s.stars).toHaveLength(1);
+  });
+
+  it('路上花的时间会让餐品状态往下掉', () => {
+    let s = openStation(newJourney(3, '阿远', 'a'), 'noon');
+    s = acceptOrder(s, s.orders[0].id);
+    s = choose(s, 0);
+    expect(s.current!.quality).toBeLessThan(100);
+  });
+
+  it('骑手跑满体力后会累，换人能接着跑', () => {
+    let s = openStation(newJourney(5, '阿远', 'a'), 'noon');
+    expect(riderMaxStamina(s, 'me')).toBe(3);
+    for (let n = 0; n < 3; n++) {
+      s = acceptOrder(s, s.orders[0].id);
+      s = finishOrder(s);
+    }
+    expect(riderTired(s, 'me')).toBe(true);
+    expect(riderTired(s, 'xiaoman')).toBe(false);
+    s = nextJourneyDay(closeDay(s));
+    expect(riderTired(s, 'me')).toBe(false);
+  });
+
+  it('攒够钱可以在站里添置，添置过的不能再买', () => {
+    let s = openStation(newJourney(9, '阿远', 'a'), 'noon');
+    expect(canBuyUpgrade(s, 'thermo')).toBe(false);
+    s = { ...s, money: 200 };
+    s = buyUpgrade(s, 'thermo');
+    expect(s.upgrades).toContain('thermo');
+    expect(s.money).toBe(200 - UPGRADE.thermo.price);
+    expect(canBuyUpgrade(s, 'thermo')).toBe(false);
+    s = buyUpgrade(s, 'sign');
+    expect(s.orders).toHaveLength(4);
+    expect(riderMaxStamina(s, 'xiaoman')).toBe(2);
+  });
+
+  it('七天之后按这一周的表现给出结局', () => {
+    let s = newJourney(13, '阿远', 'b');
+    for (let d = 0; d < 7; d++) {
+      s = openStation(s, 'noon');
+      s = acceptOrder(s, s.orders[0].id);
+      s = finishOrder(s);
+      s = nextJourneyDay(closeDay(s));
+    }
+    expect(s.stage).toBe('ending');
+    expect(s.ending).toBeTruthy();
+    expect(s.endingText).toBeTruthy();
+  });
+
+  it('旧存档能接着玩', () => {
+    const s = openStation(newJourney(21, '阿远', 'a'), 'noon');
+    const old = JSON.parse(serializeJourney(s));
+    old.version = 4;
+    for (const k of ['money', 'stars', 'upgrades', 'goal', 'runs', 'regularVisits', 'merchantVisits', 'todayStats']) delete old[k];
+    for (const o of old.orders) { delete o.quality; delete o.care; }
+    const t = deserializeJourney(JSON.stringify(old))!;
+    expect(t).toBeTruthy();
+    expect(t.money).toBe(0);
+    expect(t.orders[0].quality).toBe(100);
+    const u = acceptOrder(t, t.orders[0].id);
+    expect(u.stage).toBe('street');
   });
 });

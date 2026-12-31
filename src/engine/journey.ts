@@ -4,13 +4,19 @@ import type { SceneId } from '../assets';
 import {
   FOOD_CUSTOMER_SCENES, FOOD_SHOP_SCENES, buildingsForCustomer, customerPhotoOf, customerRoleLabel,
   customerSceneOf, isResidentialScene, journeyBuilding, journeyMerchant, merchantsForShop, ownerPhotoOf, ownerRoleLabel, shopSceneOf,
-  type CustomerPhotoId, type CustomerSceneId, type ShopSceneId,
+  type CustomerPhotoId, type CustomerSceneId, type OwnerPhotoId, type ShopSceneId,
 } from './cast';
 import { availableStories, ERRAND_STORY, HOTEL, type OrderKind, type OrderTag } from './errands';
 import { JOURNEY_EVENT, JOURNEY_EVENTS, type JourneyEvent, type JourneyEventStage, type JourneyWeather } from './content/journeyEvents';
 import { unlockAlbum, type AlbumUnlock } from './album';
+import { MERCHANT_TALK } from './content/merchantTalks';
+import { REGULAR_ARC, REGULARS_WITHOUT_ARC } from './content/regularArcs';
+import {
+  GOAL, GOALS, UPGRADE, goalProgress, maxStamina, pickEnding, qualityLossPerMinute, riderSkillOf, starText, starsFor,
+  type DailyGoal, type GoalProgress, type Rating, type RiderSkill, type UpgradeId,
+} from './progress';
 
-export const JOURNEY_VERSION = 4;
+export const JOURNEY_VERSION = 5;
 export const JOURNEY_SAVE = 'waimaiyuan.journey.v4';
 export const JOURNEY_DAYS = 7;
 export const GUARD_NAME = '老张';
@@ -35,13 +41,18 @@ export interface JourneyOrder {
   dish: string;
   note: string;
   customer: string;
-  customerPhotoId: CustomerPhotoId;
+  customerPhotoId: CustomerPhotoId | OwnerPhotoId;
   room: string;
   regularId?: string;
   period: Period;
   kind: OrderKind;
   tag: OrderTag;
   storyId?: string;
+  /** 餐品状态 0~100，路上每一分钟都在掉。 */
+  quality: number;
+  /** 这一单攒下的用心程度。 */
+  care: number;
+  spilled?: boolean;
 }
 
 export interface Choice {
@@ -49,6 +60,9 @@ export interface Choice {
   result: string;
   warmth?: number;
   note?: string;
+  minutes?: number;
+  care?: number;
+  risk?: number;
 }
 
 export interface Beat {
@@ -107,12 +121,41 @@ export interface JourneyState {
   weatherEvening: WeatherKind;
   album: AlbumUnlock[];
   storyFlags: string[];
+  /** 攒下的配送费和小费，可以在站里添置东西。 */
+  money: number;
+  /** 每一单拿到的星数。 */
+  stars: number[];
+  upgrades: UpgradeId[];
+  goal: DailyGoal | null;
+  goalsDone: number;
+  /** 今天每位骑手跑了几单，超过体力就累了。 */
+  runs: Record<string, number>;
+  regularVisits: Record<string, number>;
+  merchantVisits: Record<string, number>;
+  todayStats: TodayStats;
+  lastRating: Rating | null;
+  endingText: string | null;
+}
+
+export interface TodayStats {
+  income: number;
+  stars: number[];
+  specials: number;
+  regulars: number;
+  spills: number;
+  rainDeliveries: number;
+  districts: string[];
+  warmth: number;
+}
+
+function emptyToday(): TodayStats {
+  return { income: 0, stars: [], specials: 0, regulars: 0, spills: 0, rainDeliveries: 0, districts: [], warmth: 0 };
 }
 
 const HOME_NAMES = {
   mom: ['周女士', '苏姐', '何小姐', '林太太'],
   elder: ['何奶奶', '梁阿婆', '陈奶奶', '周婆婆'],
-  office: ['林先生', '陈经理', '周工', '何小姐'],
+  office: ['林先生', '陈经理', '周工', '江先生'],
   student: ['林同学', '陈同学', '小周同学', '阿宁同学'],
   villa: ['顾女士', '沈小姐', '林太太', '江女士'],
 } as const;
@@ -162,11 +205,84 @@ export function newJourney(seed: number, playerName: string, look: 'a' | 'b'): J
     usedEvents: [], ending: null,
     weatherNoon: 'clear', weatherEvening: 'rain',
     album: [], storyFlags: [],
+    money: 0, stars: [], upgrades: [], goal: null, goalsDone: 0, runs: {},
+    regularVisits: {}, merchantVisits: {}, todayStats: emptyToday(), lastRating: null, endingText: null,
   };
   s.weatherNoon = rollWeather(s, 'noon');
   s.weatherEvening = 'rain';
+  s.goal = rollGoal(s);
   s.beat = stationBeat(s);
   return s;
+}
+
+function rollGoal(s: JourneyState): DailyGoal {
+  const rainy = s.weatherNoon === 'rain' || s.weatherEvening === 'rain';
+  const pool = GOALS.filter((g) => !g.needsRain || rainy);
+  return { id: pick(s, pool).id, done: false };
+}
+
+export function riderSkill(s: JourneyState, riderId = s.riderId): RiderSkill {
+  return riderSkillOf(riderId);
+}
+
+export function riderRuns(s: JourneyState, riderId: string): number {
+  return s.runs[riderId] ?? 0;
+}
+
+export function riderMaxStamina(s: JourneyState, riderId: string): number {
+  return maxStamina(riderId, s.upgrades);
+}
+
+/** 骑手今天跑过的单已经超过体力，再跑就累了：掉温更快，也不会多加细心。 */
+export function riderTired(s: JourneyState, riderId = s.riderId): boolean {
+  return riderRuns(s, riderId) >= riderMaxStamina(s, riderId);
+}
+
+export function goalStatus(s: JourneyState): { now: number; need: number } | null {
+  if (!s.goal) return null;
+  return goalProgress(s.goal.id, progressOf(s));
+}
+
+function progressOf(s: JourneyState): GoalProgress {
+  const t = s.todayStats;
+  return {
+    stars5: t.stars.filter((x) => x >= 5).length,
+    specials: t.specials,
+    regulars: t.regulars,
+    delivered: t.stars.length,
+    spills: t.spills,
+    rainDeliveries: t.rainDeliveries,
+    districts: t.districts.length,
+    warmth: t.warmth,
+  };
+}
+
+function checkGoal(s: JourneyState): string | null {
+  if (!s.goal || s.goal.done) return null;
+  const p = goalProgress(s.goal.id, progressOf(s));
+  if (p.now < p.need) return null;
+  const def = GOAL[s.goal.id];
+  s.goal.done = true;
+  s.goalsDone++;
+  s.money += def.reward;
+  s.warmth += 3;
+  return `今日小目标「${def.title}」完成，老周奖励 ¥${def.reward}。`;
+}
+
+export function canBuyUpgrade(s: JourneyState, id: UpgradeId): boolean {
+  const u = UPGRADE[id];
+  return !!u && s.stage === 'station' && !s.upgrades.includes(id) && s.money >= u.price;
+}
+
+export function buyUpgrade(s: JourneyState, id: UpgradeId): JourneyState {
+  if (!canBuyUpgrade(s, id)) return s;
+  const n = clone(s);
+  n.money -= UPGRADE[id].price;
+  n.upgrades.push(id);
+  if (id === 'sign' && n.stage === 'station' && n.orders.length && (n.period === 'noon' || n.period === 'evening')) {
+    n.orders.push(...rollFoodOrders(n, n.period, 1, n.orders.length));
+  }
+  return n;
 }
 
 export function weekday(day: number): string {
@@ -281,24 +397,38 @@ function foodOrder(s: JourneyState, period: Period, shop: ShopSceneId, home: Cus
   const m = pick(s, shops.length ? shops : merchantsForShop('shop_noodle'));
   const homes = buildingsForCustomer(home);
   const b = pick(s, homes.length ? homes : Object.values(BUILDING));
-  const reg = Object.values(REGULAR).find((r) => r.building === b.id);
-  const regularId = reg && rand(s) < 0.4 ? reg.id : undefined;
+  const reg = Object.values(REGULAR).find((r) => r.building === b.id && !REGULARS_WITHOUT_ARC.includes(r.id) && REGULAR_ARC[r.id]);
+  const regularId = reg && rand(s) < 0.5 ? reg.id : undefined;
   const elderHint = !regularId && customerSceneOf(b.id) === 'customer_home' && rand(s) < 0.35;
-  const photo = customerPhotoOf(b.id, regularId, elderHint);
+  const arc = regularId ? REGULAR_ARC[regularId] : null;
+  const photo = arc ? arc.photo : customerPhotoOf(b.id, undefined, elderHint);
   return {
     id: `d${s.day}-${period}-${idx}-${Math.floor(rand(s) * 999)}`,
     merchantId: m.id,
     buildingId: b.id,
     dish: regularId ? REGULAR[regularId].order : pick(s, m.dishes),
     note: rand(s) < 0.18 ? '麻烦在包装袋上画一只小猫！' : pick(s, NOTES),
-    customer: regularId ? REGULAR[regularId].name : pickCustomerName(s, b.id, photo),
+    customer: regularId ? (arc?.displayName ?? REGULAR[regularId].name) : pickCustomerName(s, b.id, photo as CustomerPhotoId),
     customerPhotoId: photo,
     room: `${1 + Math.floor(rand(s) * Math.max(1, b.floors))}0${1 + Math.floor(rand(s) * 6)}`,
     regularId,
     period,
     kind: 'food',
     tag: '热饭外送',
+    quality: 100,
+    care: 0,
   };
+}
+
+const MALE_PHOTOS = ['customer_office', 'customer_couple', 'customer_groom', 'customer_guard', 'customer_singer', 'owner_bbq', 'owner_chef', 'owner_pet', 'owner_pharmacist'];
+const FEMALE_MARKS = ['小姐', '女士', '姐', '太太', '奶奶', '阿婆', '婆婆', '妈妈', '阿姨'];
+const MALE_MARKS = ['先生', '经理', '周工', '叔', '伯', '哥'];
+
+/** 名字里带「小姐」「先生」这类称呼时，要和立绘对得上。 */
+export function nameFitsPhoto(name: string, photo: string): boolean {
+  const male = MALE_PHOTOS.includes(photo);
+  if (male) return !FEMALE_MARKS.some((m) => name.includes(m));
+  return !MALE_MARKS.some((m) => name.includes(m));
 }
 
 function specialOrder(s: JourneyState, period: Period, storyId: string, idx: number): JourneyOrder {
@@ -307,19 +437,22 @@ function specialOrder(s: JourneyState, period: Period, storyId: string, idx: num
   const homes = buildingsForCustomer(scene);
   const b = pick(s, homes.length ? homes : [HOTEL]);
   const photo = story.customerPhoto ?? (story.id === 'cake' ? 'customer_elder' : customerPhotoOf(b.id, undefined, story.id === 'cake'));
+  const names = story.customerNames.filter((n) => nameFitsPhoto(n, photo));
   return {
     id: `d${s.day}-${period}-s${idx}-${Math.floor(rand(s) * 999)}`,
     merchantId: story.merchantId,
     buildingId: b.id,
     dish: story.item,
     note: story.note,
-    customer: pick(s, story.customerNames),
+    customer: names.length ? pick(s, names) : pickCustomerName(s, b.id, photo),
     customerPhotoId: photo,
     room: `${1 + Math.floor(rand(s) * Math.max(1, b.floors))}0${1 + Math.floor(rand(s) * 6)}`,
     period,
     kind: 'special',
     tag: story.tag,
     storyId: story.id,
+    quality: 100,
+    care: 0,
   };
 }
 
@@ -335,14 +468,18 @@ export function rollOrders(s: JourneyState, period: Period): JourneyOrder[] {
     storyPool.sort((a, b) => Number(!!ERRAND_STORY[b]?.requiresFlag || !!ERRAND_STORY[b]?.sequelHome) - Number(!!ERRAND_STORY[a]?.requiresFlag || !!ERRAND_STORY[a]?.sequelHome));
   }
   const specials = storyPool.slice(0, specialCount).map((id, i) => specialOrder(s, period, id, i));
-  const foodCount = 3 - specials.length;
+  const total = 3 + (s.upgrades?.includes('sign') ? 1 : 0);
+  const foods = rollFoodOrders(s, period, total - specials.length, 0, specials);
+  return shuffle(s, [...specials, ...foods]);
+}
+
+function rollFoodOrders(s: JourneyState, period: Period, foodCount: number, idxBase: number, specials: JourneyOrder[] = []): JourneyOrder[] {
   const shopPicks = shuffle(s, [...FOOD_SHOP_SCENES]).slice(0, foodCount) as ShopSceneId[];
   let homePicks = shuffle(s, [...FOOD_CUSTOMER_SCENES]).slice(0, foodCount) as CustomerSceneId[];
   if (homePicks.length && !homePicks.some((x) => x === 'customer_home' || x === 'customer_villa') && !specials.some((o) => ['customer_home', 'customer_villa'].includes(customerSceneOf(o.buildingId)))) {
     homePicks = [...homePicks.slice(0, Math.max(0, homePicks.length - 1)), rand(s) < 0.5 ? 'customer_home' : 'customer_villa'];
   }
-  const foods = shopPicks.map((shop, i) => foodOrder(s, period, shop, homePicks[i] ?? 'customer_home', i));
-  return shuffle(s, [...specials, ...foods]);
+  return shopPicks.map((shop, i) => foodOrder(s, period, shop, homePicks[i] ?? 'customer_home', idxBase + i));
 }
 
 export function openStation(s: JourneyState, period: Period = s.period === 'morning' ? 'noon' : s.period): JourneyState {
@@ -379,6 +516,10 @@ export function acceptOrder(s: JourneyState, orderId: string): JourneyState {
   n.orders = n.orders.filter((o) => o.id !== orderId);
   n.period = order.period;
   n.pendingResult = null;
+  n.lastRating = null;
+  const tired = riderTired(n);
+  n.runs[n.riderId] = riderRuns(n, n.riderId) + 1;
+  if (riderSkill(n) === 'careful' && !tired) n.current.care += 1;
   enterStreet(n);
   const street = streetScene(n.period, currentWeather(n));
   if (!n.streets.includes(street)) n.streets.push(street);
@@ -400,9 +541,9 @@ function streetBeat(s: JourneyState): Beat {
       title: evening ? '雨夜里的霓虹街' : '细雨里的骑楼街',
       text: `细雨把路面洗亮。${shop} 的灯在雨幕后面。这一段路，你想怎么骑？`,
       choices: [
-        { label: '放慢车速，贴着骑楼往前', result: '雨丝斜斜打在肩上。你把箱子扶正，霓虹在积水里碎成一条一条。', warmth: 1, note: '细雨里贴着骑楼慢慢骑' },
-        { label: '给餐箱扣上雨罩再出发', result: '雨罩扣紧了。雨点打在箱盖上，里面的东西仍旧干着。', warmth: 2, note: '细雨里给餐箱扣上了雨罩' },
-        { label: '红灯时把帽檐压低，护住这一单', result: '雨停在帽檐上。旁边的骑手也把箱子抱紧，你们对视一眼，继续往前。', warmth: 2, note: '雨天红灯时护住了这一单' },
+        { label: '放慢车速，贴着骑楼往前', minutes: 3, result: '雨丝斜斜打在肩上。你把箱子扶正，霓虹在积水里碎成一条一条。', warmth: 1, note: '细雨里贴着骑楼慢慢骑' },
+        { label: '给餐箱扣上雨罩再出发', minutes: 2, care: 1, result: '雨罩扣紧了。雨点打在箱盖上，里面的东西仍旧干着。', warmth: 2, note: '细雨里给餐箱扣上了雨罩' },
+        { label: '红灯时把帽檐压低，护住这一单', minutes: 2, result: '雨停在帽檐上。旁边的骑手也把箱子抱紧，你们对视一眼，继续往前。', warmth: 2, note: '雨天红灯时护住了这一单' },
       ],
       ...riderBeatBase(s),
     };
@@ -419,14 +560,14 @@ function streetBeat(s: JourneyState): Beat {
       : `树影一块一块落在车把上。老街不宽，却处处是声音。去 ${shop} 取这一单，路上也许会遇见一件小事。`,
     choices: evening
       ? [
-        { label: '沿霓虹慢慢骑，看看夜市摊', result: '蒸汽从锅边升起。你把车速放慢，风里有烤串和雨后的味道。', warmth: 1, note: '傍晚多看了一眼夜市' },
-        { label: '走熟悉的骑楼底，避开积水', result: '骑楼下的灯一盏盏亮着。你把餐箱扶稳，影子被拉得很长。', warmth: 1, note: '走了熟悉的骑楼底' },
-        { label: '红灯时和旁边的骑手点个头', result: '对方也抬了抬下巴。这座城的晚上，大家都在把热饭送往某扇门。', warmth: 2, note: '和同行打了个招呼' },
+        { label: '沿霓虹慢慢骑，看看夜市摊', minutes: 3, result: '蒸汽从锅边升起。你把车速放慢，风里有烤串和雨后的味道。', warmth: 1, note: '傍晚多看了一眼夜市' },
+        { label: '走熟悉的骑楼底，避开积水', minutes: 2, result: '骑楼下的灯一盏盏亮着。你把餐箱扶稳，影子被拉得很长。', warmth: 1, note: '走了熟悉的骑楼底' },
+        { label: '红灯时和旁边的骑手点个头', minutes: 2, result: '对方也抬了抬下巴。这座城的晚上，大家都在把热饭送往某扇门。', warmth: 2, note: '和同行打了个招呼' },
       ]
       : [
-        { label: '抄老街近道，听听巷子里的声音', result: '近道窄，却凉快。有人在门口择菜，收音机里放着旧歌。', warmth: 1, note: '抄了老街近道' },
-        { label: '走林荫大路，把车骑稳一点', result: '树荫把阳光切碎。你听见自己的呼吸，也听见箱子轻轻晃。', warmth: 1, note: '走了林荫大路' },
-        { label: '扶起路边倒下的单车', result: '车主从店里跑出来道谢。你拍拍手上的灰，继续往前。', warmth: 2, note: '扶起了一辆倒下的单车' },
+        { label: '抄老街近道，听听巷子里的声音', minutes: 1, risk: 0.3, result: '近道窄，却凉快。有人在门口择菜，收音机里放着旧歌。', warmth: 1, note: '抄了老街近道' },
+        { label: '走林荫大路，把车骑稳一点', minutes: 3, result: '树荫把阳光切碎。你听见自己的呼吸，也听见箱子轻轻晃。', warmth: 1, note: '走了林荫大路' },
+        { label: '扶起路边倒下的单车', minutes: 3, result: '车主从店里跑出来道谢。你拍拍手上的灰，继续往前。', warmth: 2, note: '扶起了一辆倒下的单车' },
       ],
     ...riderBeatBase(s),
   };
@@ -440,7 +581,7 @@ function shopTalk(scene: ShopSceneId, owner: string, dish: string, note: string)
       choices: [
         { label: '再确认一次少冰和封口', result: `${owner}笑着把吸管别好。「这样路上不容易洒。给你，趁冰还在。」`, warmth: 1, note: '核对了饮品封口' },
         { label: '帮着把袋子提手重新挽紧', result: `袋子稳了。${owner}点点头：「谢啦，下一杯马上好。」你把这一小份甜小心放进餐箱。`, warmth: 1, note: '把饮品袋子挽紧了' },
-        { label: '问问今天哪一款最受欢迎', result: `${owner}说，熟客还是点那一杯。她把袋子递过来：「这句话你也可以告诉客人。」`, warmth: 2, note: '和店员聊了两句熟客口味' },
+        { label: '问问今天哪一款最受欢迎', result: `${owner}说，熟客还是点那一杯，又把袋子递过来：「这句话你也可以告诉客人。」`, warmth: 2, note: '和店员聊了两句熟客口味' },
       ],
     };
   }
@@ -462,7 +603,7 @@ function shopTalk(scene: ShopSceneId, owner: string, dish: string, note: string)
       choices: [
         { label: '请把酱汁单独放好', result: `${owner}把酱料盒卡进隔层。「这样沙拉不会蔫。给你。」`, warmth: 2, note: '请店主把酱汁单独放好' },
         { label: '确认餐盒没有压到', result: `你看了一眼，盒子平整。${owner}把贴纸按平：「可以走了，慢一点骑。」`, warmth: 1, note: '确认了餐盒没有压坏' },
-        { label: '问问今天的汤还烫不烫', result: `${owner}摸了摸杯壁：「还烫，记得提醒客人。」她把袋子轻轻放进你手里。`, warmth: 1, note: '问了简餐的温度' },
+        { label: '问问今天的汤还烫不烫', result: `${owner}摸了摸杯壁：「还烫，记得提醒客人。」袋子被轻轻放进你手里。`, warmth: 1, note: '问了简餐的温度' },
       ],
     };
   }
@@ -514,7 +655,16 @@ function shopBeat(s: JourneyState): Beat {
   const m = journeyMerchant(s.current!.merchantId);
   const scene = shopSceneOf(m.id);
   const story = s.current!.storyId ? ERRAND_STORY[s.current!.storyId] : null;
-  const talk = story ? story.shop : shopTalk(scene, m.owner.name, s.current!.dish, bareNote(s.current!.note));
+  const own = !story ? MERCHANT_TALK[m.id] : null;
+  const talk = story
+    ? story.shop
+    : own
+      ? {
+        title: own.title,
+        text: fill(s, (s.merchantVisits[m.id] ?? 0) > 0 ? own.again : own.first),
+        choices: own.choices.map((c) => ({ ...c, label: fill(s, c.label), result: fill(s, c.result), note: c.note ? fill(s, c.note) : c.note })),
+      }
+      : shopTalk(scene, m.owner.name, s.current!.dish, bareNote(s.current!.note));
   const photo = ownerPhotoOf(m.id);
   return {
     stage: 'shop',
@@ -549,9 +699,9 @@ function communityBeat(s: JourneyState): Beat {
         ? `老张从岗亭探出头：「${b.name} 是吧？门牌有的新、有的旧。登记一下，我给你指。」备注还在眼前：${s.current!.note}`
         : `老张抬手拦住车：「${b.name} 门禁严。哪一栋、找谁？登记完我抬杆。」中庭很安静，你要找到 ${s.current!.room}。`,
       choices: [
-        { label: '一项一项配合登记', result: '老张看了眼单号，抬杆放行：「电梯在右手，慢走。」', warmth: 1, note: '在小区门岗跟保安大叔做了登记' },
-        { label: '请大叔指一下最近的单元门', result: '老张抬手指了指：「再往里，左手那栋。」你道了谢。', warmth: 2, note: '请小区保安大叔指了路' },
-        { label: '跟大叔说一声今天还顺利', result: '老张笑了：「顺利就好。雨天路滑，箱子抱稳。」', warmth: 2, note: '在门岗和保安大叔说了两句话' },
+        { label: '一项一项配合登记', result: '老张看了眼单号，抬杆放行：「电梯在右手，慢走。」', warmth: 1, minutes: 2, care: 1, note: '在小区门岗跟保安大叔做了登记' },
+        { label: '请大叔指一下最近的单元门', result: '老张抬手指了指：「再往里，左手那栋。」你道了谢。', warmth: 2, minutes: 1, note: '请小区保安大叔指了路' },
+        { label: '跟大叔说一声今天还顺利', result: currentWeather(s) === 'rain' ? '老张笑了：「顺利就好。雨天路滑，箱子抱稳。」' : '老张笑了：「顺利就好。天热，记得喝水。」', warmth: 2, note: '在门岗和保安大叔说了两句话' },
       ],
       leftId: r.photoId,
       rightId: GUARD_PHOTO,
@@ -579,29 +729,29 @@ function communityBeat(s: JourneyState): Beat {
     text: placeText,
     choices: scene === 'customer_hospital'
       ? [
-        { label: '在门厅问清住院部方向', result: '导医抬手指了指：「走廊尽头左转，脚步轻一点。」', warmth: 1, note: '在医院门厅问清了住院部方向' },
-        { label: '把袋子提稳，放轻脚步往里走', result: '走廊的灯是暖的。你把脚步放得很轻。', warmth: 2, note: '在医院走廊放轻了脚步' },
+        { label: '在门厅问清住院部方向', minutes: 1, care: 1, result: '导医抬手指了指：「走廊尽头左转，脚步轻一点。」', warmth: 1, note: '在医院门厅问清了住院部方向' },
+        { label: '把袋子提稳，放轻脚步往里走', minutes: 2, result: '走廊的灯是暖的。你把脚步放得很轻。', warmth: 2, note: '在医院走廊放轻了脚步' },
       ]
       : scene === 'customer_bar'
         ? [
-          { label: '绕到后门，避开正门的人', result: '后门安静许多。调音的声音更清楚了。', warmth: 1, note: '从清吧后门进去交接' },
-          { label: '先在门口听半句试音', result: '里面有人轻轻哼了一句。你把袋子提稳，等对方出来。', warmth: 2, note: '在清吧门口听了半句试音' },
+          { label: '绕到后门，避开正门的人', minutes: 1, care: 1, result: '后门安静许多。调音的声音更清楚了。', warmth: 1, note: '从清吧后门进去交接' },
+          { label: '先在门口听半句试音', minutes: 3, result: '里面有人轻轻哼了一句。你把袋子提稳，等对方出来。', warmth: 2, note: '在清吧门口听了半句试音' },
         ]
         : scene === 'customer_park'
           ? [
-            { label: '沿江慢慢走，护住手里的盒子', result: '江风不小。你把盒子托平，长椅越来越近。', warmth: 1, note: '沿江把求婚急件护到长椅旁' },
-            { label: '先看一眼长椅旁有没有人在等', result: '长椅边有人在搓手。你放慢脚步，没有喊出声。', warmth: 2, note: '先确认江畔长椅旁有人在等' },
+            { label: '沿江慢慢走，护住手里的盒子', minutes: 2, care: 1, result: '江风不小。你把盒子托平，长椅越来越近。', warmth: 1, note: '沿江把求婚急件护到长椅旁' },
+            { label: '先看一眼长椅旁有没有人在等', minutes: 2, result: '长椅边有人在搓手。你放慢脚步，没有喊出声。', warmth: 2, note: '先确认江畔长椅旁有人在等' },
           ]
           : old
             ? [
-              { label: '跟路过的街坊问一声楼栋', result: '对方抬手指了指：「再往里，左手那栋。」你道了谢。', warmth: 1, note: '向街坊问了路' },
-              { label: '绕开晾衣架，从树影里穿过去', result: '衣服上的水滴偶尔落下来。你护着餐箱，一步一步走稳。', warmth: 1, note: '穿过了晾衣架和树影' },
-              { label: '走楼梯，听听楼道里的生活声', result: '有人在炒菜，有人在喊孩子回家。这栋楼是活的。', warmth: 2, note: '走楼梯听了一路生活声' },
+              { label: '跟路过的街坊问一声楼栋', minutes: 2, result: '对方抬手指了指：「再往里，左手那栋。」你道了谢。', warmth: 1, note: '向街坊问了路' },
+              { label: '绕开晾衣架，从树影里穿过去', minutes: 1, risk: 0.2, result: '衣服上的水滴偶尔落下来。你护着餐箱，一步一步走稳。', warmth: 1, note: '穿过了晾衣架和树影' },
+              { label: '走楼梯，听听楼道里的生活声', minutes: 3, result: '有人在炒菜，有人在喊孩子回家。这栋楼是活的。', warmth: 2, note: '走楼梯听了一路生活声' },
             ]
             : [
-              { label: '在门岗登记，跟保安打个招呼', result: '保安看了眼单号，抬杆放行。「电梯在右手。」', warmth: 1, note: '在门岗登了记' },
-              { label: '等电梯，顺便整理一下餐袋', result: '电梯镜面里，你看见自己把袋子又扶正了一次。', warmth: 1, note: '等电梯时整理了餐袋' },
-              { label: hotel ? '跟前台核对房号再上楼' : '走消防通道，给电梯让给老人', result: hotel ? '前台看了眼房号，抬手指向电梯：「十二层右转。」' : '楼道灯一盏盏亮。你出了汗，东西还是稳的。', warmth: 2, note: hotel ? '在酒店前台核对了房号' : '把电梯让给了老人' },
+              { label: '在门岗登记，跟保安打个招呼', minutes: 2, result: '保安看了眼单号，抬杆放行。「电梯在右手。」', warmth: 1, note: '在门岗登了记' },
+              { label: '等电梯，顺便整理一下餐袋', minutes: 2, care: 1, result: '电梯镜面里，你看见自己把袋子又扶正了一次。', warmth: 1, note: '等电梯时整理了餐袋' },
+              { label: hotel ? '跟前台核对房号再上楼' : '走消防通道，给电梯让给老人', minutes: hotel ? 2 : 4, care: hotel ? 1 : 0, result: hotel ? '前台看了眼房号，抬手指向电梯：「十二层右转。」' : '楼道灯一盏盏亮。你出了汗，东西还是稳的。', warmth: 2, note: hotel ? '在酒店前台核对了房号' : '把电梯让给了老人' },
             ],
     ...riderBeatBase(s),
   };
@@ -615,11 +765,21 @@ function customerTalk(s: JourneyState): { title: string; text: string; choices: 
     return {
       title: talk.title,
       text: talk.text.replaceAll('{customer}', o.customer),
-      choices: talk.choices.map((c) => ({ ...c, result: c.result.replaceAll('{customer}', o.customer) })),
+      choices: talk.choices.map((c) => ({ ...c, label: c.label.replaceAll('{customer}', o.customer), result: c.result.replaceAll('{customer}', o.customer) })),
     };
   }
   const scene = customerSceneOf(o.buildingId);
   const place = `${journeyBuilding(o.buildingId).name} ${o.room}`;
+  const arc = o.regularId ? REGULAR_ARC[o.regularId] : null;
+  if (arc) {
+    const visits = s.regularVisits[o.regularId!] ?? 0;
+    const ch = arc.chapters[Math.min(visits, arc.chapters.length - 1)];
+    return {
+      title: ch.title,
+      text: fill(s, ch.text),
+      choices: ch.choices.map((c) => ({ ...c, label: fill(s, c.label), result: fill(s, c.result), note: c.note ? fill(s, c.note) : c.note })),
+    };
+  }
   const regular = o.regularId ? REGULAR[o.regularId] : null;
   if (regular) {
     return {
@@ -636,7 +796,7 @@ function customerTalk(s: JourneyState): { title: string; text: string; choices: 
       title: '工位旁的交接',
       text: `你到了 ${place}。${o.customer}从屏幕前抬起头：「来了？我还在改一版东西。${o.dish}放这边就好，谢谢你跑一趟。」`,
       choices: [
-        { label: '把餐放到对方手边，提醒趁热', result: `${o.customer}把电脑往旁边挪了挪：「正好饿了。你们站挺准时。」`, warmth: 2, note: '在工位旁把热饭交到客户手里' },
+        { label: '把餐放到对方手边，提醒趁热', minutes: 1, care: 1, result: `${o.customer}把电脑往旁边挪了挪：「正好饿了。你们站挺准时。」`, warmth: 2, note: '在工位旁把热饭交到客户手里' },
         { label: '按备注放在前台，再发消息', result: `你按「${o.note}」放好，拍了张照。对方回：「收到，马上过来。」`, warmth: 2, note: '按备注在前台完成了交接' },
         { label: '多问一句要不要帮忙拆开餐袋', result: `${o.customer}愣了一下：「不用啦，你也早点去下一单。」`, warmth: 3, note: '多问了一句要不要帮忙' },
       ],
@@ -647,7 +807,7 @@ function customerTalk(s: JourneyState): { title: string; text: string; choices: 
       title: '宿舍楼门口',
       text: `你到了 ${place}。${o.customer}小跑着过来，书包还挎在肩上：「不好意思让你等！${o.dish}是我的，对吧？」`,
       choices: [
-        { label: '核对名字，把餐递过去', result: `${o.customer}接过袋子，眼睛亮了一下：「还热着，晚上有救了。」`, warmth: 2, note: '在宿舍楼门口把餐交给了学生' },
+        { label: '核对名字，把餐递过去', minutes: 1, care: 1, result: `${o.customer}接过袋子，眼睛亮了一下：「还热着，晚上有救了。」`, warmth: 2, note: '在宿舍楼门口把餐交给了学生' },
         { label: '按备注把吸管和餐巾一起给齐', result: `你按「${o.note}」检查了一遍。${o.customer}连声道谢，说下次还点你们站。`, warmth: 2, note: '按备注把学生的餐交齐了' },
         { label: '提醒一句汤别洒，慢慢走', result: `${o.customer}把袋子抱稳：「好，我慢慢走。」`, warmth: 3, note: '提醒学生把汤端稳' },
       ],
@@ -658,7 +818,7 @@ function customerTalk(s: JourneyState): { title: string; text: string; choices: 
       title: '入户玄关',
       text: `你到了 ${place}。木门打开，玄关的灯是暖的。${o.customer}换了拖鞋站在门口：「辛苦了。${o.dish}请递给我就好。」`,
       choices: [
-        { label: '在玄关把餐稳稳递过去', result: `${o.customer}接过袋子，轻声道谢。门关上之前，她又说了句路上小心。`, warmth: 2, note: '在洋房玄关完成了交接' },
+        { label: '在玄关把餐稳稳递过去', result: `${o.customer}接过袋子，轻声道谢。门关上之前，又说了句路上小心。`, warmth: 2, note: '在洋房玄关完成了交接' },
         { label: '按备注把餐放在鞋柜旁', result: `你按「${o.note}」放好。门里应了一声，像把这份小心收下了。`, warmth: 2, note: '按备注把餐放在了玄关' },
         { label: '多问一句要不要帮忙放到餐桌上', result: `${o.customer}笑了：「不用啦，你也早点歇。」`, warmth: 3, note: '多问了一句要不要帮忙' },
       ],
@@ -669,9 +829,9 @@ function customerTalk(s: JourneyState): { title: string; text: string; choices: 
       title: '门开了一条缝',
       text: `你到了 ${place}。${o.customer}扶着门框慢慢探出头：「后生仔，是我的饭到了吧？${o.dish}还热不热？」`,
       choices: [
-        { label: '把餐递到对方手里，提醒慢点拿', result: `${o.customer}接稳了，笑出眼角纹：「热乎的，正好。」`, warmth: 3, note: '把热饭交到了老人家手里' },
+        { label: '把餐递到对方手里，提醒慢点拿', minutes: 1, care: 1, result: `${o.customer}接稳了，笑出眼角纹：「热乎的，正好。」`, warmth: 3, note: '把热饭交到了老人家手里' },
         { label: '按备注把餐放好，再大声说一句', result: `你按「${o.note}」做了。${o.customer}应得很清楚：「听见了，谢谢你。」`, warmth: 2, note: '按备注完成了和老人家的交接' },
-        { label: '多问一句要不要帮忙放到桌上', result: `${o.customer}摆摆手：「不用不用，你也早点吃饭。」`, warmth: 3, note: '多问了老人家要不要帮忙' },
+        { label: '多问一句要不要帮忙放到桌上', minutes: 2, care: 1, result: `${o.customer}摆摆手：「不用不用，你也早点吃饭。」`, warmth: 3, note: '多问了老人家要不要帮忙' },
       ],
     };
   }
@@ -679,9 +839,9 @@ function customerTalk(s: JourneyState): { title: string; text: string; choices: 
     title: '家门口',
     text: `你到了 ${place}。屋里有灯光，也有饭点前的安静。${o.customer}打开门：「来了？${o.dish}我等一会儿了。」备注还写着：${bareNote(o.note)}`,
     choices: [
-      { label: '轻声打招呼，把餐稳稳递过去', result: `${o.customer}接过还热着的袋子，说了声谢谢。这一声很轻，却刚好够暖。`, warmth: 2, note: '把热饭交到了对方手里' },
-      { label: '按备注把餐放好，再轻声说一句', result: `你按「${o.note}」做了。门里应了一声，像把这份小心收下了。`, warmth: 2, note: '按备注完成了交接' },
-      { label: '多问一句：还需要帮忙放到桌上吗', result: `${o.customer}愣了一下，笑了。「不用啦，你也早点歇。」有时一句多余的关心，刚刚好。`, warmth: 3, note: '多问了一句要不要帮忙' },
+      { label: '轻声打招呼，把餐稳稳递过去', minutes: 1, result: `${o.customer}接过还热着的袋子，说了声谢谢。这一声很轻，却刚好够暖。`, warmth: 2, note: '把热饭交到了对方手里' },
+      { label: '按备注把餐放好，再轻声说一句', minutes: 1, care: 1, result: `你按「${o.note}」做了。门里应了一声，像把这份小心收下了。`, warmth: 2, note: '按备注完成了交接' },
+      { label: '多问一句：还需要帮忙放到桌上吗', minutes: 2, care: 1, result: `${o.customer}愣了一下，笑了。「不用啦，你也早点歇。」有时一句多余的关心，刚刚好。`, warmth: 3, note: '多问了一句要不要帮忙' },
     ],
   };
 }
@@ -710,6 +870,7 @@ function eventMatches(s: JourneyState, ev: JourneyEvent, stage: JourneyEventStag
   if (!o) return false;
   if (ev.shopScenes && !ev.shopScenes.includes(shopSceneOf(o.merchantId))) return false;
   if (ev.customerScenes && !ev.customerScenes.includes(customerSceneOf(o.buildingId))) return false;
+  if (ev.customerPhotos && !(ev.customerPhotos as string[]).includes(o.customerPhotoId)) return false;
   if (ev.periods && (s.period === 'noon' || s.period === 'evening') && !ev.periods.includes(s.period)) return false;
   if (ev.weather && !ev.weather.includes(currentWeather(s))) return false;
   if (ev.noteIncludes && !o.note.includes(ev.noteIncludes)) return false;
@@ -720,6 +881,8 @@ export function pickJourneyEvent(s: JourneyState, stage: JourneyEventStage): Jou
   const pool = JOURNEY_EVENTS.filter((ev) => eventMatches(s, ev, stage));
   if (!pool.length) return null;
   if (s.current?.kind === 'special' && stage === 'home') return null;
+  // 熟客有自己的故事，门口不再插别的小状况。
+  if (s.current?.regularId && stage === 'home') return null;
   const homeScene = s.current ? customerSceneOf(s.current.buildingId) : null;
   if (stage === 'home' && (homeScene === 'customer_home' || homeScene === 'customer_villa') && s.delivered < 4 && !s.usedEvents.includes('shower')) {
     const shower = pool.find((ev) => ev.id === 'shower');
@@ -770,7 +933,7 @@ function eventBeat(s: JourneyState, ev: JourneyEvent): Beat {
     speakerRole,
     title: ev.title,
     text: fill(s, ev.text),
-    choices: ev.choices.map((c) => ({ ...c, result: fill(s, c.result), note: c.note ? fill(s, c.note) : c.note })),
+    choices: ev.choices.map((c) => ({ ...c, label: fill(s, c.label), result: fill(s, c.result), note: c.note ? fill(s, c.note) : c.note })),
     leftId: r.photoId,
     rightId,
     eventTag: ev.tag,
@@ -800,6 +963,7 @@ function enterShop(s: JourneyState) {
   if (extra) beats.push(extra);
   setBeats(s, beats);
   const merchant = journeyMerchant(s.current!.merchantId);
+  s.merchantVisits[merchant.id] = (s.merchantVisits[merchant.id] ?? 0) + 1;
   if (!s.shops.includes(merchant.name)) s.shops.push(merchant.name);
   s.album = unlockAlbum(s.album, ownerPhotoOf(merchant.id), `在${merchant.name}取过一单`);
 }
@@ -823,6 +987,11 @@ function enterHome(s: JourneyState) {
   s.album = unlockAlbum(s.album, o.customerPhotoId, `把${o.dish}送到了${o.customer}手里`);
 }
 
+function districtOf(buildingId: string): string {
+  const b = journeyBuilding(buildingId);
+  return DISTRICT[b.district]?.name ?? b.district;
+}
+
 function nextAfterChoice(s: JourneyState): JourneyState {
   if (s.beatQueue.length) {
     s.beat = s.beatQueue.shift() ?? null;
@@ -839,6 +1008,7 @@ function finishDelivery(s: JourneyState): JourneyState {
   const o = s.current!;
   s.delivered++;
   if (o.regularId && !s.met.includes(o.regularId)) s.met.push(o.regularId);
+  if (o.regularId) s.regularVisits[o.regularId] = (s.regularVisits[o.regularId] ?? 0) + 1;
   if (!s.homes.includes(journeyBuilding(o.buildingId).name)) s.homes.push(journeyBuilding(o.buildingId).name);
   const story = o.storyId ? ERRAND_STORY[o.storyId] : null;
   if (story?.setsFlag && !s.storyFlags.includes(story.setsFlag)) s.storyFlags.push(story.setsFlag);
@@ -875,6 +1045,8 @@ export function choose(s: JourneyState, idx: number): JourneyState {
   const n = clone(s);
   n.pendingResult = c.result;
   n.warmth += c.warmth ?? 0;
+  n.todayStats.warmth += c.warmth ?? 0;
+  if (n.current) applyChoice(n, c);
   if (n.current && c.note) {
     n.today.push({
       day: n.day, orderId: n.current.id,
@@ -884,7 +1056,67 @@ export function choose(s: JourneyState, idx: number): JourneyState {
       moment: c.note, warmth: c.warmth ?? 0,
     });
   }
+  if (n.current && n.stage === 'home' && !n.beatQueue.length) {
+    const rating = rateDelivery(n);
+    n.pendingResult += `\n\n${rating.line}`;
+    const goal = checkGoal(n);
+    if (goal) n.pendingResult += `\n${goal}`;
+  } else if (n.current) {
+    const goal = checkGoal(n);
+    if (goal) n.pendingResult += `\n\n${goal}`;
+  }
   return n;
+}
+
+/** 这一步花的时间让餐变凉；颠簸可能洒；用心的选择攒好评。 */
+function applyChoice(n: JourneyState, c: Choice) {
+  const o = n.current!;
+  const skill = riderSkill(n);
+  const tired = riderRuns(n, n.riderId) > riderMaxStamina(n, n.riderId);
+  let minutes = c.minutes ?? 2;
+  if (skill === 'shortcut' && (c.risk ?? 0) > 0) minutes = Math.max(0, minutes - 1);
+  let loss = minutes * qualityLossPerMinute({ thermo: n.upgrades.includes('thermo'), tired });
+  const raining = currentWeather(n) === 'rain' && n.stage === 'street';
+  if (raining && !n.upgrades.includes('raincover')) loss += minutes * (skill === 'steady' ? 0.3 : 0.8);
+  o.quality = Math.max(20, Math.round((o.quality - loss) * 10) / 10);
+  o.care += c.care ?? 0;
+  const risk = c.risk ?? 0;
+  if (risk > 0) {
+    const safe = n.upgrades.includes('mount') || skill === 'shortcut' || skill === 'steady';
+    const roll = rand(n);
+    if (!safe && roll < risk) {
+      o.spilled = true;
+      o.quality = Math.max(20, o.quality - 15);
+      n.pendingResult += '\n（路上颠了一下，袋子里洒出来一点。）';
+    } else if (safe && roll < risk) {
+      n.pendingResult += skill === 'shortcut' ? '\n（这段路小满熟，一点没颠。）' : skill === 'steady' ? '\n（车把稳稳的，一滴没洒。）' : '\n（导航提前提醒了坑洼，一点没颠。）';
+    }
+  }
+}
+
+function rateDelivery(n: JourneyState): Rating {
+  const o = n.current!;
+  const skill = riderSkill(n);
+  const bonus = skill === 'careful' && o.kind === 'special' ? 1 : 0;
+  const stars = starsFor(o.quality, o.care, !!o.spilled, bonus);
+  const pay = o.kind === 'special' ? 12 : 6;
+  let tip = stars >= 5 ? 3 + Math.floor(rand(n) * 6) : stars === 4 ? 1 + Math.floor(rand(n) * 3) : 0;
+  if (skill === 'charm' && tip > 0) tip = Math.round(tip * 1.5);
+  const line = `顾客评价 ${starText(stars)} · 配送费 ¥${pay}${tip ? ` · 小费 ¥${tip}` : ''}`;
+  const rating: Rating = { stars, pay, tip, quality: Math.round(o.quality), spilled: !!o.spilled, line };
+  n.lastRating = rating;
+  n.money += pay + tip;
+  n.stars.push(stars);
+  const t = n.todayStats;
+  t.income += pay + tip;
+  t.stars.push(stars);
+  if (o.kind === 'special') t.specials++;
+  if (o.regularId) t.regulars++;
+  if (o.spilled) t.spills++;
+  if (currentWeather(n) === 'rain') t.rainDeliveries++;
+  const d = districtOf(o.buildingId);
+  if (!t.districts.includes(d)) t.districts.push(d);
+  return rating;
 }
 
 export function continueBeat(s: JourneyState): JourneyState {
@@ -909,7 +1141,16 @@ export function nextJourneyDay(s: JourneyState): JourneyState {
   const n = clone(s);
   if (n.day >= JOURNEY_DAYS) {
     n.stage = 'ending';
-    n.ending = n.warmth >= 40 ? '这座城记得你' : n.met.length >= 4 ? '慢慢熟起来的街' : '把热饭送到门口';
+    const ending = pickEnding({
+      avgStars: n.stars.length ? n.stars.reduce((a, b) => a + b, 0) / n.stars.length : 0,
+      delivered: n.delivered,
+      warmth: n.warmth,
+      familiarRegulars: Object.values(n.regularVisits).filter((v) => v >= 3).length,
+      upgrades: n.upgrades.length,
+      money: n.money,
+    });
+    n.ending = ending.title;
+    n.endingText = ending.text;
     return n;
   }
   n.day++;
@@ -922,6 +1163,10 @@ export function nextJourneyDay(s: JourneyState): JourneyState {
   n.usedEvents = [];
   n.weatherNoon = rollWeather(n, 'noon');
   n.weatherEvening = rollWeather(n, 'evening');
+  n.runs = {};
+  n.todayStats = emptyToday();
+  n.lastRating = null;
+  n.goal = rollGoal(n);
   unlockRiders(n);
   n.beat = stationBeat(n);
   return n;
@@ -931,7 +1176,9 @@ export function serializeJourney(s: JourneyState): string { return JSON.stringif
 export function deserializeJourney(json: string): JourneyState | null {
   try {
     const s = JSON.parse(json) as JourneyState;
-    if (!s || s.version !== JOURNEY_VERSION || !Array.isArray(s.riders)) return null;
+    if (!s || !Array.isArray(s.riders)) return null;
+    if (s.version === 4) s.version = JOURNEY_VERSION; // 旧存档补上新字段继续玩
+    if (s.version !== JOURNEY_VERSION) return null;
     s.today ??= [];
     s.journal ??= [];
     s.met ??= [];
@@ -944,6 +1191,21 @@ export function deserializeJourney(json: string): JourneyState | null {
     s.storyFlags ??= [];
     s.weatherNoon ??= 'clear';
     s.weatherEvening ??= 'rain';
+    s.money ??= 0;
+    s.stars ??= [];
+    s.upgrades ??= [];
+    s.goal ??= null;
+    s.goalsDone ??= 0;
+    s.runs ??= {};
+    s.regularVisits ??= {};
+    s.merchantVisits ??= {};
+    s.todayStats ??= emptyToday();
+    s.lastRating ??= null;
+    s.endingText ??= null;
+    for (const o of [...(s.orders ?? []), ...(s.current ? [s.current] : [])]) {
+      o.quality ??= 100;
+      o.care ??= 0;
+    }
     return s;
   } catch { return null; }
 }

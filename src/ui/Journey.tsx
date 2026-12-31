@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { journeyBuilding, journeyMerchant, ownerPhotoOf } from '../engine/cast';
 import { ALBUM_PEOPLE, albumPersonOf } from '../engine/album';
 import {
-  JOURNEY_DAYS, JOURNEY_SAVE, acceptOrder, choose, closeDay, communityScene, continueBeat, currentWeather, deserializeJourney,
-  nextJourneyDay, openStation, orderCustomerScene, orderShopScene, riderOf, selectRider, serializeJourney, stageIndex,
-  streetScene, todayOrders, weatherLabel, weekday,
-  type JourneyState,
+  JOURNEY_DAYS, JOURNEY_SAVE, acceptOrder, buyUpgrade, canBuyUpgrade, choose, closeDay, communityScene, continueBeat,
+  currentWeather, deserializeJourney, goalStatus, nextJourneyDay, openStation, orderCustomerScene, orderShopScene,
+  riderMaxStamina, riderOf, riderRuns, riderSkill, riderTired, selectRider, serializeJourney, stageIndex, streetScene,
+  todayOrders, weatherLabel, weekday,
+  type Choice, type JourneyState,
 } from '../engine/journey';
+import { GOAL, RIDER_SKILL, UPGRADES, qualityLabel } from '../engine/progress';
 import { portraitUrl, preloadImages, sceneUrl } from '../assets';
 import { PhotoPortrait } from '../render/PhotoPortrait';
 import { sfx } from './audio';
@@ -22,6 +24,7 @@ const STAGES = [
 export function Journey({ initial, onExit }: { initial: JourneyState; onExit: () => void }) {
   const [s, setS] = useState(initial);
   const [albumOpen, setAlbumOpen] = useState(false);
+  const [shopOpen, setShopOpen] = useState(false);
   const save = (next: JourneyState) => {
     setS(next);
     try { localStorage.setItem(JOURNEY_SAVE, serializeJourney(next)); } catch { /* 存不下就算了 */ }
@@ -36,13 +39,13 @@ export function Journey({ initial, onExit }: { initial: JourneyState; onExit: ()
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
       // 图鉴开着、按住不放、正在输入法选字，或者焦点在按钮/输入框上（按钮自己会响应），都不抢这个按键。
-      if (albumOpen || e.repeat || e.isComposing) return;
+      if (albumOpen || shopOpen || e.repeat || e.isComposing) return;
       if (e.target instanceof Element && e.target.closest('button, a, input, textarea, select, [role="dialog"]')) return;
       if (s.pendingResult) { e.preventDefault(); sfx('click'); save(continueBeat(s)); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [s, albumOpen]);
+  }, [s, albumOpen, shopOpen]);
 
   // 站点挑单时，先把这一班要骑的街景下好；接单后，把店里、小区、门口的场景和老板、顾客立绘一起下好。
   const orderKey = s.stage === 'station' ? s.orders.map((o) => o.id).join() : s.current?.id ?? '';
@@ -79,7 +82,7 @@ export function Journey({ initial, onExit }: { initial: JourneyState; onExit: ()
             <li key={id} className={s.stage === id ? 'on' : currentStage > i ? 'done' : ''} aria-current={s.stage === id ? 'step' : undefined}>{label}</li>
           ))}
         </ol>
-        <div className="journey-meta">暖意 {s.warmth} · 今日送达 {todayOrders(s)} 单</div>
+        <div className="journey-meta">暖意 {s.warmth} · 攒下 ¥{s.money} · 今日送达 {todayOrders(s)} 单</div>
         <button className="album-btn" onClick={() => { sfx('click'); setAlbumOpen(true); }}>烟火图鉴 {s.album.length}/{ALBUM_PEOPLE.length}</button>
       </header>
 
@@ -89,10 +92,11 @@ export function Journey({ initial, onExit }: { initial: JourneyState; onExit: ()
           <span>{s.current.tag} · {s.current.dish}</span>
           <em>{journeyBuilding(s.current.buildingId).name} {s.current.room} · {s.current.customer}</em>
           <small>{s.current.note}</small>
+          <QualityMeter quality={s.current.quality} care={s.current.care} spilled={!!s.current.spilled} />
         </aside>
       )}
 
-      {s.stage === 'station' && <Station s={s} onRider={(id) => save(selectRider(s, id))} onAccept={(id) => { sfx('click'); save(acceptOrder(s, id)); }} onStart={() => save(openStation(s, 'noon'))} onClose={() => save(closeDay(s))} />}
+      {s.stage === 'station' && <Station s={s} onRider={(id) => save(selectRider(s, id))} onAccept={(id) => { sfx('click'); save(acceptOrder(s, id)); }} onStart={() => save(openStation(s, 'noon'))} onClose={() => save(closeDay(s))} onShop={() => { sfx('click'); setShopOpen(true); }} />}
       {s.beat && s.stage !== 'station' && (
         <BeatView
           s={s}
@@ -103,6 +107,7 @@ export function Journey({ initial, onExit }: { initial: JourneyState; onExit: ()
       {s.stage === 'journal' && <Journal s={s} onNext={() => save(nextJourneyDay(s))} onAlbum={() => setAlbumOpen(true)} />}
       {s.stage === 'ending' && <Ending s={s} onAgain={() => { try { localStorage.removeItem(JOURNEY_SAVE); } catch { /* 删不掉就算了 */ } onExit(); }} />}
       {albumOpen && <AlbumPanel s={s} onClose={() => setAlbumOpen(false)} />}
+      {shopOpen && <ShopPanel s={s} onBuy={(id) => { sfx('coin'); save(buyUpgrade(s, id)); }} onClose={() => setShopOpen(false)} />}
       <div className="journey-rider-chip">
         <PhotoPortrait id={rider.photoId} name={rider.name} size={42} />
         <span>{rider.name} 在跑这一段</span>
@@ -142,10 +147,14 @@ function sceneLabel(id: string) {
   } as Record<string, string>)[id] ?? '临江市';
 }
 
-function Station({ s, onRider, onAccept, onStart, onClose }: {
-  s: JourneyState; onRider: (id: string) => void; onAccept: (id: string) => void; onStart: () => void; onClose: () => void;
+function Station({ s, onRider, onAccept, onStart, onClose, onShop }: {
+  s: JourneyState; onRider: (id: string) => void; onAccept: (id: string) => void; onStart: () => void; onClose: () => void; onShop: () => void;
 }) {
   const beat = s.beat!;
+  const goal = s.goal ? GOAL[s.goal.id] : null;
+  const progress = goalStatus(s);
+  const picked = riderOf(s);
+  const pickedTired = riderTired(s, picked.id);
   return (
     <div className="journey-panel station-panel">
       <div className="beat-head">
@@ -156,18 +165,46 @@ function Station({ s, onRider, onAccept, onStart, onClose }: {
           <p>{beat.text}</p>
         </div>
       </div>
+      <div className="station-board">
+        {goal && s.goal && (
+          <div className={`goal-card ${s.goal.done ? 'done' : ''}`}>
+            <span className="kicker">今日小目标 · 奖励 ¥{goal.reward}</span>
+            <b>{goal.title}{s.goal.done ? ' · 已完成' : ''}</b>
+            <span>{goal.desc}{progress && !s.goal.done ? ` 现在 ${Math.min(progress.now, progress.need)}/${progress.need}` : ''}</span>
+          </div>
+        )}
+        <button className="goal-card shop-entry" onClick={onShop}>
+          <span className="kicker">站里添置</span>
+          <b>攒下 ¥{s.money}</b>
+          <span>已添置 {s.upgrades.length}/{UPGRADES.length} 样，点开看看</span>
+        </button>
+      </div>
       {s.period === 'morning' && s.orders.length === 0 ? (
         <button className="warm-btn" onClick={onStart}>去看看今天的单</button>
       ) : (
         <>
           <div className="rider-pick">
-            {s.riders.map((r) => (
-              <button key={r.id} className={s.riderId === r.id ? 'on' : ''} aria-pressed={s.riderId === r.id} onClick={() => onRider(r.id)}>
-                <PhotoPortrait id={r.photoId} name={r.name} size={64} />
-                <span>{r.name}</span>
-              </button>
-            ))}
+            {s.riders.map((r) => {
+              const max = riderMaxStamina(s, r.id);
+              const used = riderRuns(s, r.id);
+              const tired = riderTired(s, r.id);
+              const skill = RIDER_SKILL[riderSkill(s, r.id)];
+              return (
+                <button key={r.id} className={`${s.riderId === r.id ? 'on' : ''} ${tired ? 'tired' : ''}`} aria-pressed={s.riderId === r.id} onClick={() => onRider(r.id)} title={skill.desc}>
+                  <PhotoPortrait id={r.photoId} name={r.name} size={64} />
+                  <span>{r.name}</span>
+                  <em className="skill-tag">{skill.name}</em>
+                  <i className="stamina" aria-label={`体力 ${Math.max(0, max - used)}/${max}`}>
+                    {Array.from({ length: max }, (_, i) => <b key={i} className={i < max - used ? 'full' : ''} />)}
+                  </i>
+                </button>
+              );
+            })}
           </div>
+          <p className="rider-hint">
+            {picked.name}：{RIDER_SKILL[riderSkill(s, picked.id)].desc}
+            {pickedTired ? ' 今天已经跑累了，再接单路上掉温更快，换个人跑更好。' : ''}
+          </p>
           {s.orders.length > 0 ? (
             <div className="order-cards">
               {s.orders.map((o) => (
@@ -177,6 +214,7 @@ function Station({ s, onRider, onAccept, onStart, onClose }: {
                   <span>{o.dish}</span>
                   <em>{journeyBuilding(o.buildingId).name} {o.room} · {o.customer}</em>
                   <small>{o.note}</small>
+                  <span className="order-pay">配送费 ¥{o.kind === 'special' ? 12 : 6}{o.regularId ? ' · 熟客' : ''}</span>
                 </button>
               ))}
             </div>
@@ -219,7 +257,12 @@ function BeatView({ s, onChoose, onContinue }: { s: JourneyState; onChoose: (i: 
           <p>{beat.text}</p>
           {!s.pendingResult && (
             <div className="choice-list">
-              {beat.choices.map((c, i) => <button key={c.label} onClick={() => onChoose(i)}>{c.label}</button>)}
+              {beat.choices.map((c, i) => (
+                <button key={c.label} onClick={() => onChoose(i)}>
+                  <span>{c.label}</span>
+                  <ChoiceHints c={c} />
+                </button>
+              ))}
             </div>
           )}
           {s.pendingResult && (
@@ -251,6 +294,12 @@ function Journal({ s, onNext, onAlbum }: { s: JourneyState; onNext: () => void; 
         {entries.length ? entries.map((e) => <li key={e.orderId}><b>{e.merchant} → {e.building}</b><span>{e.rider} · {e.dish}</span><em>{e.moments.join(' · ')}</em></li>) : <li>今天还没写下新的一页。</li>}
       </ul>
       {moments.length > 0 && <div className="journal-warm">暖心片刻：{moments.slice(-3).join(' · ')}</div>}
+      <div className="journal-stats">
+        <span>今日收入 <b>¥{s.todayStats.income}</b></span>
+        <span>平均评价 <b>{s.todayStats.stars.length ? (s.todayStats.stars.reduce((a, b) => a + b, 0) / s.todayStats.stars.length).toFixed(1) : '-'} 星</b></span>
+        <span>今日暖意 <b>{s.todayStats.warmth}</b></span>
+        {s.goal && <span>小目标 <b>{s.goal.done ? '完成' : '没完成'}</b></span>}
+      </div>
       <div className="journal-actions">
         <button className="warm-btn ghost" onClick={onAlbum}>打开烟火图鉴</button>
         <button className="warm-btn" onClick={onNext}>{s.day >= JOURNEY_DAYS ? '合上手账' : '睡一觉，明天见'}</button>
@@ -310,8 +359,77 @@ function Ending({ s, onAgain }: { s: JourneyState; onAgain: () => void }) {
       <PhotoPortrait id={s.look === 'a' ? 'player_a' : 'player_b'} name={s.playerName} size={140} />
       <div className="kicker">七日之后</div>
       <h2>{s.ending}</h2>
-      <p>你在临江市慢慢走了七天。送出 {s.delivered} 份热饭，记下 {s.journal.length} 个瞬间，认识了 {s.met.length} 位愿意把故事讲给你听的人。</p>
+      {s.endingText && <p>{s.endingText}</p>}
+      <p>七天里，你送出 {s.delivered} 份热饭，平均 {s.stars.length ? (s.stars.reduce((a, b) => a + b, 0) / s.stars.length).toFixed(1) : '-'} 星，攒下 ¥{s.money}，完成 {s.goalsDone} 个小目标，认识了 {s.met.length} 位熟客。</p>
       <button className="warm-btn" onClick={onAgain}>再从清晨出发</button>
+    </div>
+  );
+}
+
+function QualityMeter({ quality, care, spilled }: { quality: number; care: number; spilled: boolean }) {
+  const q = Math.round(quality);
+  return (
+    <div className="quality-meter" aria-label={`餐品状态 ${q}，${qualityLabel(q)}`}>
+      <span>餐品 {qualityLabel(q)}{spilled ? ' · 洒了一点' : ''}</span>
+      <i><b style={{ width: `${q}%` }} className={q >= 88 ? 'hot' : q >= 75 ? 'warm' : 'cool'} /></i>
+      <span>用心 {care > 0 ? '●'.repeat(Math.min(care, 5)) : '–'}</span>
+    </div>
+  );
+}
+
+function ChoiceHints({ c }: { c: Choice }) {
+  const hints: string[] = [];
+  const m = c.minutes ?? 2;
+  if (m <= 1) hints.push('省时');
+  else if (m >= 4) hints.push('多花点时间');
+  if ((c.care ?? 0) > 0) hints.push('更用心');
+  if ((c.risk ?? 0) > 0) hints.push('可能颠洒');
+  if ((c.warmth ?? 0) >= 3) hints.push('暖意多');
+  if (!hints.length) return null;
+  return <em className="choice-hints">{hints.join(' · ')}</em>;
+}
+
+function ShopPanel({ s, onBuy, onClose }: { s: JourneyState; onBuy: (id: typeof UPGRADES[number]['id']) => void; onClose: () => void }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onCloseRef.current(); } };
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('keydown', onKey); before?.focus(); };
+  }, []);
+  return (
+    <div className="album-mask" role="dialog" aria-modal="true" aria-label="站里添置" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="album-panel">
+        <div className="album-head">
+          <div>
+            <div className="kicker">配送费和小费攒下来的钱</div>
+            <h2>站里添置 · ¥{s.money}</h2>
+            <p>好评拿得多，小费就多。添置的东西一直有用，到第七天也不会丢。</p>
+          </div>
+          <button ref={closeRef} className="warm-btn ghost" onClick={onClose}>合上</button>
+        </div>
+        <div className="upgrade-list">
+          {UPGRADES.map((u) => {
+            const owned = s.upgrades.includes(u.id);
+            const can = canBuyUpgrade(s, u.id);
+            return (
+              <article key={u.id} className={`upgrade-card ${owned ? 'owned' : ''}`}>
+                <div>
+                  <b>{u.name}</b>
+                  <span>{u.desc}</span>
+                  <em>{u.flavor}</em>
+                </div>
+                <button className="warm-btn" disabled={owned || !can} onClick={() => onBuy(u.id)}>
+                  {owned ? '已添置' : `¥${u.price}`}
+                </button>
+              </article>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }

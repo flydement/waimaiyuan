@@ -2,12 +2,12 @@ import type { BuildingDef, Character, MerchantDef } from './types';
 import type { CustomerPhotoId, CustomerSceneId } from './cast';
 
 export type OrderKind = 'food' | 'special';
-export type OrderTag = '热饭外送' | '鲜花急送' | '隐私闪送' | '急件跑腿' | '深夜救急' | '求婚急送' | '夜班暖心' | '驻唱急件' | '萌宠救急';
+export type OrderTag = '热饭外送' | '鲜花急送' | '隐私闪送' | '急件跑腿' | '深夜救急' | '求婚急送' | '夜班暖心' | '驻唱急件' | '萌宠救急' | '考研加油' | '生日惊喜';
 
 export interface ErrandTalk {
   title: string;
   text: string;
-  choices: Array<{ label: string; result: string; warmth?: number; note?: string }>;
+  choices: Array<{ label: string; result: string; warmth?: number; note?: string; minutes?: number; care?: number; risk?: number }>;
 }
 
 export interface ErrandStory {
@@ -73,6 +73,7 @@ export const ERRAND_STORIES: ErrandStory[] = [
     item: '红玫瑰花束',
     note: '贺卡请一起送到，路上避风，别把花瓣吹乱。',
     destScenes: ['customer_office', 'customer_home', 'customer_hotel', 'customer_park'],
+    customerPhoto: 'customer_mom',
     customerNames: ['林小姐', '陈小姐', '周小姐', '何小姐'],
     setsFlag: 'flower',
     shop: {
@@ -447,6 +448,85 @@ export const ERRAND_STORIES: ErrandStory[] = [
       choices: [
         { label: '把袋子递过去，提醒先润嗓再上台', result: '{customer}撕开一颗糖：「听你的。唱完这首，我请你喝无酒精的。」', warmth: 3, note: '提醒驻唱歌手先润嗓再上台' },
         { label: '按备注在后门完成交接', result: '侧门很快合上。里面响起试音的和弦，像这座城夜里还醒着的一小块。', warmth: 2, note: '在清吧后门完成了驻唱急件交接' },
+      ],
+    },
+  },
+  {
+    id: 'exam_night',
+    tag: '考研加油',
+    merchantId: 'm_xuezhang',
+    item: '热可可和一张便利贴',
+    note: '图书馆闭馆前送到。便利贴上请帮我写一句加油，我自己写不出来了。',
+    destScenes: ['customer_dorm'],
+    customerPhoto: 'customer_student',
+    customerNames: ['阿宁', '林同学', '小周同学'],
+    setsFlag: 'exam',
+    shop: {
+      title: '学长的热可可',
+      text: '学长看了一眼备注，推了推眼镜，没在本子上记数据：「又一个考研的。我当年也是这样，闭馆前最难熬。」他把热可可封好，又拿出一沓便利贴，「加油那句，你来写吧。」',
+      choices: [
+        { label: '认真想一句，写在便利贴上', result: '你写下：「你已经走了很远，再走一点点。」学长看了半天：「这句我抄走了。」', warmth: 3, care: 1, minutes: 3, note: '给考研的学生写了一张加油便利贴' },
+        { label: '请学长写，他是过来人', result: '学长想了想，写下：「我上岸了，你也会。」字有点歪，却很用力。', warmth: 2, minutes: 2, note: '请学长写了一句过来人的加油' },
+      ],
+    },
+    home: {
+      title: '闭馆前十分钟',
+      text: '图书馆的灯一排排灭了。{customer}抱着书在门口等你，看见热可可，先看见了上面的便利贴。她低头读了一遍，没说话。',
+      choices: [
+        { label: '轻声说一句：明天也会有人等你', result: '{customer}抬起头，眼睛有点红：「谢谢。明天，我还来。」', warmth: 3, care: 1, note: '在闭馆前给考研的学生送去了热可可和便利贴' },
+        { label: '把热可可递过去，不打扰她', result: '你转身的时候，听见身后很轻的一句：「我会考上的。」', warmth: 2, note: '把热可可和加油便利贴交给了考研的学生' },
+      ],
+    },
+  },
+  {
+    id: 'spare_key',
+    tag: '急件跑腿',
+    merchantId: 'm_xiaomai',
+    item: '备用钥匙和一袋青菜',
+    note: '我妈把自己锁在门外了，备用钥匙寄放在黄叔小卖部。麻烦帮我送过去，我在外地赶不回来。',
+    destScenes: ['customer_home'],
+    customerPhoto: 'customer_elder',
+    customerNames: ['周婆婆', '陈奶奶', '梁阿婆'],
+    shop: {
+      title: '寄存在小卖部的钥匙',
+      text: '黄叔从抽屉最里面摸出一把系着红绳的钥匙：「这家的，寄存在我这儿三年了，头一回用上。」他又往袋子里塞了把青菜，「老人家站门口半天了，顺便带点菜，晚饭有着落。」',
+      choices: [
+        { label: '核对红绳上的门牌号', result: '红绳上挂着一个小木牌，门牌号写得清清楚楚。黄叔点头：「对，就是她家。」', warmth: 1, care: 1, minutes: 1, note: '核对了寄存钥匙上的门牌号' },
+        { label: '谢谢黄叔多塞的青菜', result: '「谢什么，街坊。」黄叔摆摆手，「快去，别让老人家干站着。」', warmth: 2, minutes: 1, note: '带上了黄叔多塞的一把青菜' },
+      ],
+    },
+    home: {
+      title: '门外的老人',
+      text: '{customer}坐在楼梯台阶上，手里拎着一袋垃圾，看见你手里的红绳钥匙，一下子站了起来：「哎呀，我就是倒个垃圾，风一吹门就关上了。」',
+      choices: [
+        { label: '帮她把门打开，再把菜提进屋', result: '门开了。{customer}拉着你的手说了好几声谢谢，又硬塞给你一个苹果。', warmth: 3, care: 1, minutes: 2, note: '帮锁在门外的老人开了门，把菜提进了屋' },
+        { label: '把钥匙交给她，提醒以后挂在脖子上', result: '{customer}笑着把红绳套在手腕上：「好，好，以后倒垃圾也戴着。」', warmth: 2, note: '把备用钥匙交给了锁在门外的老人' },
+      ],
+    },
+  },
+  {
+    id: 'office_cake',
+    tag: '生日惊喜',
+    merchantId: 'm_cake',
+    item: '小号生日蛋糕',
+    note: '同事们偷偷给他订的生日蛋糕。请别让他看见，交给 12 楼茶水间的同事。',
+    destScenes: ['customer_office'],
+    customerPhoto: 'customer_office',
+    customerNames: ['周工', '林先生', '陈经理'],
+    shop: {
+      title: '一个要藏起来的蛋糕',
+      text: '甜甜把蛋糕装进纯白的盒子，没系蝴蝶结：「同事们说要低调，蝴蝶结太显眼。」她又塞进一包蜡烛，「惊喜就靠你了，千万别在电梯里碰见寿星。」',
+      choices: [
+        { label: '请她把蜡烛和打火机分开装', result: '甜甜点头：「细心。茶水间不一定有火。」她把打火机塞进侧袋。', warmth: 1, care: 1, minutes: 1, note: '请蛋糕师把生日蜡烛和打火机分开装' },
+        { label: '问一句寿星长什么样，好避开', result: '甜甜翻出聊天记录：「戴眼镜，穿深蓝西装，听说走路很快。」你记下了。', warmth: 2, minutes: 2, note: '记下了生日寿星的样子好避开他' },
+      ],
+    },
+    home: {
+      title: '电梯门开了',
+      text: '电梯门一开，一个戴眼镜、穿深蓝西装的人正站在门口，看见你手里的白盒子：「外卖？送哪儿的？我帮你拿进去。」你看了一眼单子——收件人就是{customer}，寿星本人。',
+      choices: [
+        { label: '笑着说是送茶水间的，侧身走过去', result: '{customer}没多想，给你让了路。半小时后，12 楼传来一阵欢呼和跑调的生日歌。', warmth: 3, care: 1, minutes: 1, note: '在电梯口骗过了寿星，把蛋糕送进了茶水间' },
+        { label: '把盒子往身后一藏，说是送隔壁公司的', result: '{customer}点点头走进了电梯。你松了口气，茶水间的同事冲你竖起大拇指。', warmth: 3, note: '把生日蛋糕藏到身后，替同事们守住了惊喜' },
       ],
     },
   },
