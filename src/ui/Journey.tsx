@@ -1,0 +1,224 @@
+import { useEffect, useMemo, useState } from 'react';
+import { BUILDING, MERCHANT } from '../engine/data';
+import {
+  JOURNEY_DAYS, JOURNEY_SAVE, acceptOrder, choose, closeDay, continueBeat, deserializeJourney,
+  nextJourneyDay, openStation, riderOf, selectRider, serializeJourney, stageIndex, todayOrders, weekday,
+  type JourneyState,
+} from '../engine/journey';
+import { sceneUrl } from '../assets';
+import { PhotoPortrait } from '../render/PhotoPortrait';
+import { sfx } from './audio';
+
+const STAGES = [
+  ['station', '站点'],
+  ['street', '街道'],
+  ['shop', '店里'],
+  ['community', '小区'],
+  ['home', '家门口'],
+] as const;
+
+export function Journey({ initial, onExit }: { initial: JourneyState; onExit: () => void }) {
+  const [s, setS] = useState(initial);
+  const save = (next: JourneyState) => {
+    setS(next);
+    try { localStorage.setItem(JOURNEY_SAVE, serializeJourney(next)); } catch { /* 存不下就算了 */ }
+  };
+  const scene = s.beat?.scene ?? (s.stage === 'journal' || s.stage === 'ending' ? 'station' : 'station');
+  const rider = riderOf(s);
+  const currentStage = stageIndex(s.stage);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (s.pendingResult) { e.preventDefault(); sfx('click'); save(continueBeat(s)); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [s]);
+
+  return (
+    <div className="journey">
+      <div className="journey-bg" style={{ backgroundImage: `url(${sceneUrl(scene)})` }} />
+      <div className="journey-veil" />
+      <div className="scene-caption">{sceneLabel(scene)}</div>
+      <header className="journey-hud">
+        <div>
+          <b>外卖员</b>
+          <span>第 {s.day}/{JOURNEY_DAYS} 天 · {weekday(s.day)} · {periodLabel(s.period)}</span>
+        </div>
+        <ol className="stage-bar" aria-label="配送进度">
+          {STAGES.map(([id, label], i) => (
+            <li key={id} className={s.stage === id ? 'on' : currentStage > i ? 'done' : ''}>{label}</li>
+          ))}
+        </ol>
+        <div className="journey-meta">暖意 {s.warmth} · 今日送达 {todayOrders(s)} 单</div>
+      </header>
+
+      {s.current && s.stage !== 'station' && s.stage !== 'journal' && s.stage !== 'ending' && (
+        <aside className="order-slip" aria-label="这一单">
+          <b>{MERCHANT[s.current.merchantId].name}</b>
+          <span>{s.current.dish}</span>
+          <em>{BUILDING[s.current.buildingId].name} {s.current.room} · {s.current.customer}</em>
+          <small>{s.current.note}</small>
+        </aside>
+      )}
+
+      {s.stage === 'station' && <Station s={s} onRider={(id) => save(selectRider(s, id))} onAccept={(id) => { sfx('click'); save(acceptOrder(s, id)); }} onStart={() => save(openStation(s, 'noon'))} onClose={() => save(closeDay(s))} />}
+      {s.beat && s.stage !== 'station' && (
+        <BeatView
+          s={s}
+          onChoose={(i) => { sfx('pop'); save(choose(s, i)); }}
+          onContinue={() => { sfx('click'); save(continueBeat(s)); }}
+        />
+      )}
+      {s.stage === 'journal' && <Journal s={s} onNext={() => save(nextJourneyDay(s))} />}
+      {s.stage === 'ending' && <Ending s={s} onAgain={() => { localStorage.removeItem(JOURNEY_SAVE); onExit(); }} />}
+      <div className="journey-rider-chip">
+        <PhotoPortrait id={rider.photoId} name={rider.name} size={42} />
+        <span>{rider.name} 在跑这一段</span>
+      </div>
+    </div>
+  );
+}
+
+function periodLabel(p: JourneyState['period']) {
+  return ({ morning: '清晨', noon: '午间', evening: '傍晚', night: '夜里' } as const)[p];
+}
+function sceneLabel(id: string) {
+  return ({
+    station: '老街配送站',
+    street_day: '午后街巷',
+    street_evening: '傍晚灯火',
+    shop_noodle: '烟火小馆',
+    shop_tea: '饮品烘焙店',
+    community_old: '老式居民区',
+    community_modern: '现代小区',
+    customer_home: '家门口',
+  } as Record<string, string>)[id] ?? '临江市';
+}
+
+function Station({ s, onRider, onAccept, onStart, onClose }: {
+  s: JourneyState; onRider: (id: string) => void; onAccept: (id: string) => void; onStart: () => void; onClose: () => void;
+}) {
+  const beat = s.beat!;
+  return (
+    <div className="journey-panel station-panel">
+      <div className="beat-head">
+        <PhotoPortrait id={beat.speakerId} name={beat.speakerName} size={108} />
+        <div>
+          <div className="kicker">{beat.speakerRole}</div>
+          <h2>{beat.title}</h2>
+          <p>{beat.text}</p>
+        </div>
+      </div>
+      {s.period === 'morning' && s.orders.length === 0 ? (
+        <button className="warm-btn" onClick={onStart}>去看看今天的单</button>
+      ) : (
+        <>
+          <div className="rider-pick">
+            {s.riders.map((r) => (
+              <button key={r.id} className={s.riderId === r.id ? 'on' : ''} onClick={() => onRider(r.id)}>
+                <PhotoPortrait id={r.photoId} name={r.name} size={64} />
+                <span>{r.name}</span>
+              </button>
+            ))}
+          </div>
+          {s.orders.length > 0 ? (
+            <div className="order-cards">
+              {s.orders.map((o) => (
+                <button key={o.id} className="order-card" onClick={() => onAccept(o.id)}>
+                  <b>{MERCHANT[o.merchantId].name}</b>
+                  <span>{o.dish}</span>
+                  <em>{BUILDING[o.buildingId].name} {o.room} · {o.customer}</em>
+                  <small>{o.note}</small>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="empty-orders">这一班的单已经送完了。</p>
+          )}
+          {s.today.length > 0 && <button className="warm-btn ghost" onClick={onClose}>收工，写今日手账</button>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function BeatView({ s, onChoose, onContinue }: { s: JourneyState; onChoose: (i: number) => void; onContinue: () => void }) {
+  const beat = s.beat!;
+  const tone = beat.speakerId.startsWith('o_') ? 'merchant' : beat.speakerId.startsWith('r_') ? 'regular' : 'customer';
+  return (
+    <div className="beat-stage">
+      <PhotoPortrait id={beat.speakerId} name={beat.speakerName} role={beat.speakerRole} size={148} tone={tone} className="beat-portrait" />
+      <div className="journey-panel beat-panel">
+        <div className="beat-copy">
+          <div className="kicker">{beat.speakerName} · {beat.speakerRole}</div>
+          <h2>{beat.title}</h2>
+          <p>{beat.text}</p>
+          {!s.pendingResult && (
+            <div className="choice-list">
+              {beat.choices.map((c, i) => <button key={c.label} onClick={() => onChoose(i)}>{c.label}</button>)}
+            </div>
+          )}
+          {s.pendingResult && (
+            <>
+              <div className="result-note">{s.pendingResult}</div>
+              <button className="warm-btn" onClick={onContinue}>继续</button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Journal({ s, onNext }: { s: JourneyState; onNext: () => void }) {
+  const moments = useMemo(() => s.today.map((x) => x.moment), [s.today]);
+  return (
+    <div className="journey-panel journal-panel">
+      <div className="beat-head">
+        <PhotoPortrait id="fangdong" name="房东何姨" size={108} />
+        <div>
+          <div className="kicker">夜幕收工 · 何姨路过站门口</div>
+          <h2>今日配送手账</h2>
+          <p>今天走过 {uniq(s.today.map((x) => x.building)).length} 处人家，进过 {uniq(s.today.map((x) => x.merchant)).length} 家店。何姨看了一眼还亮着的灯，没催房租，只说灯别忘了关。</p>
+        </div>
+      </div>
+      <ul>
+        {grouped(s.today).length ? grouped(s.today).map((e) => <li key={e.orderId}><b>{e.merchant} → {e.building}</b><span>{e.rider} · {e.dish}</span><em>{e.moments.join(' · ')}</em></li>) : <li>今天还没写下新的一页。</li>}
+      </ul>
+      {moments.length > 0 && <div className="journal-warm">暖心片刻：{moments.slice(-3).join(' · ')}</div>}
+      <button className="warm-btn" onClick={onNext}>{s.day >= JOURNEY_DAYS ? '合上手账' : '睡一觉，明天见'}</button>
+    </div>
+  );
+}
+
+function Ending({ s, onAgain }: { s: JourneyState; onAgain: () => void }) {
+  return (
+    <div className="journey-panel journal-panel">
+      <PhotoPortrait id={s.look === 'a' ? 'player_a' : 'player_b'} name={s.playerName} size={140} />
+      <div className="kicker">七日之后</div>
+      <h2>{s.ending}</h2>
+      <p>你在临江市慢慢走了七天。送出 {s.delivered} 份热饭，记下 {s.journal.length} 个瞬间，认识了 {s.met.length} 位愿意把故事讲给你听的人。</p>
+      <button className="warm-btn" onClick={onAgain}>再从清晨出发</button>
+    </div>
+  );
+}
+
+function uniq(a: string[]) { return [...new Set(a)]; }
+function grouped(entries: JourneyState['today']) {
+  const map = new Map<string, { orderId: string; merchant: string; building: string; dish: string; rider: string; moments: string[] }>();
+  for (const e of entries) {
+    const cur = map.get(e.orderId) ?? { orderId: e.orderId, merchant: e.merchant, building: e.building, dish: e.dish, rider: e.rider, moments: [] };
+    cur.moments.push(e.moment);
+    map.set(e.orderId, cur);
+  }
+  return [...map.values()];
+}
+
+export function loadJourney(): JourneyState | null {
+  try {
+    const raw = localStorage.getItem(JOURNEY_SAVE);
+    return raw ? deserializeJourney(raw) : null;
+  } catch { return null; }
+}

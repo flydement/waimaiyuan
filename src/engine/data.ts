@@ -111,7 +111,7 @@ export const GEAR: GearDef[] = [
 ];
 
 export const UPGRADES: Array<{ id: string; name: string; desc: string; price: number; minDay: number }> = [
-  { id: 'dispatch', name: '智能派单屏', desc: '打开"自动派单"：订单自动派给最顺路的空闲骑手。', price: 400, minDay: 2 },
+  { id: 'dispatch', name: '智能派单屏', desc: '自动派单会更敢接稍远的单，高峰更不容易漏单。', price: 400, minDay: 2 },
   { id: 'swapvip', name: '换电会员', desc: '全站换电免费，换电时间减半。', price: 220, minDay: 2 },
   { id: 'lounge', name: '骑手休息角', desc: '一张沙发一台风扇。每晚体力多回 20，心情 +5。', price: 300, minDay: 3 },
   { id: 'kitchen', name: '站里热饭锅', desc: '中午管一顿热饭。每天心情 +6，每天花 ¥4/人。', price: 180, minDay: 4 },

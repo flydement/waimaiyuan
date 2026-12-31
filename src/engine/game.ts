@@ -11,7 +11,8 @@ import { EVENTS } from './content/events';
 import { SYSTEM } from './content/system';
 import { findPath, getMap, tileCost } from './map';
 
-export const VERSION = 1;
+export const VERSION = 2;
+export const ORDER_TTL = 18;
 export const RIDER_DEF: Record<string, RiderDef> = Object.fromEntries(RIDERS.map((r) => [r.id, r]));
 
 // ---------- 随机数 ----------
@@ -162,12 +163,12 @@ function push(s: GameState, card: EventCard, ctx: Ctx, kind: PendingEvent['kind'
 }
 
 function tryEvent(s: GameState, trigger: EventTrigger, ctx: Ctx, chance: number): boolean {
-  if (s.phase === 'shift' && (s.eventCooldown > 0 || s.eventsThisShift >= 3)) return false;
+  if (s.phase === 'shift' && (s.eventCooldown > 0 || s.eventsThisShift >= 2)) return false;
   if (rand(s) > chance) return false;
   const c = pickEvent(s, trigger, ctx);
   if (!c) return false;
   push(s, c, ctx);
-  if (s.phase === 'shift') { s.eventCooldown = 16; s.eventsThisShift++; }
+  if (s.phase === 'shift') { s.eventCooldown = 22; s.eventsThisShift++; }
   return true;
 }
 
@@ -255,7 +256,7 @@ export function startShift(s: GameState, shift: 'lunch' | 'dinner') {
   s.spawnAcc = 0;
   s.eventsThisShift = 0;
   s.eventCooldown = 6;
-  s.orders = s.orders.filter((o) => o.status === 'done' && false);
+  s.orders = [];
   for (const r of s.riders) {
     r.x = st.x; r.y = st.y; r.path = []; r.tasks = []; r.busy = 0; r.act = null; r.note = '';
     r.status = onDuty(s, r) ? 'idle' : 'off';
@@ -316,7 +317,7 @@ function spawnOrder(s: GameState) {
   const bld = buildingBase(b.kind, b.floors);
   const o: Order = {
     id: `o${s.nextOrderId++}`, merchantId: m.id, buildingId: b.id, dish, fee,
-    created: s.clock, expires: s.clock + 10, deadline: Math.round(s.clock + 8 + prep + dist * 1.35 + bld + 9),
+    created: s.clock, expires: s.clock + ORDER_TTL, deadline: Math.round(s.clock + 10 + prep + dist * 1.35 + bld + 10),
     readyAt: 0, status: 'open', regularId, room,
   };
   if (regularId) { dish = REGULAR[regularId].order; o.dish = dish; }
@@ -541,7 +542,7 @@ function deliver(s: GameState, r: Rider, o: Order) {
     const reg = REGULAR[o.regularId];
     const stage = s.regularStage[reg.id] ?? 0;
     const card = reg.stages[stage];
-    if (card && (!card.when?.minDay || s.day >= card.when.minDay) && s.eventsThisShift < 4) {
+    if (card && (!card.when?.minDay || s.day >= card.when.minDay) && s.eventsThisShift < 3) {
       s.regularStage[reg.id] = stage + 1;
       push(s, card, ctx, 'story', reg.id);
       s.eventsThisShift++;
@@ -605,6 +606,20 @@ export function merchantQueue(s: GameState, mid: string): number {
   return s.orders.filter((o) => o.merchantId === mid && o.status === 'assigned').length;
 }
 
+/** 给这张单挑一个最顺路、尽量不超时的骑手 */
+export function recommendRider(s: GameState, orderId: string): Rider | null {
+  const o = s.orders.find((x) => x.id === orderId && x.status === 'open');
+  if (!o) return null;
+  let best: Rider | null = null, bs = Infinity;
+  for (const r of s.riders) {
+    if (!canTake(s, r)) continue;
+    const e = estimate(s, o, r);
+    const sc = e.eta + load(r) * 4 + (e.late ? 15 : 0);
+    if (sc < bs) { bs = sc; best = r; }
+  }
+  return best;
+}
+
 export function assign(s: GameState, orderId: string, riderId: string): boolean {
   const o = s.orders.find((x) => x.id === orderId);
   const r = s.riders.find((x) => x.id === riderId);
@@ -629,7 +644,9 @@ function autoDispatch(s: GameState) {
       const sc = e.eta + load(r) * 4 + (e.late ? 15 : 0);
       if (sc < bs) { bs = sc; best = r; }
     }
-    if (best && (bs < 40 || o.expires - s.clock < 3)) assign(s, o.id, best.id);
+    const urgent = o.expires - s.clock < 5;
+    const smart = s.upgrades.includes('dispatch');
+    if (best && (urgent || (smart ? bs < 48 : bs < 36))) assign(s, o.id, best.id);
   }
 }
 
@@ -650,8 +667,8 @@ function stepOnce(s: GameState, dt: number) {
   s.clock += dt;
   if (s.eventCooldown > 0) s.eventCooldown -= dt;
   if (s.clock < LEN(s)) {
-    // 开班两分钟内必来一单，别让人干等
-    if (s.stats.orders === 0 && s.clock >= 1.5 && s.shift === 'lunch') spawnOrder(s);
+    // 每个班次开场很快来第一单，午晚都一样，别让人干等
+    if (!s.orders.length && s.clock >= 1.2) spawnOrder(s);
     else if (rand(s) < orderRate(s) * dt) spawnOrder(s);
   }
   for (const o of s.orders) {
@@ -662,7 +679,7 @@ function stepOnce(s: GameState, dt: number) {
       addLog(s, `一单 ${MERCHANT[o.merchantId].name} 没人接，被平台转走了`, 'bad');
     }
   }
-  if (s.autoDispatch && s.upgrades.includes('dispatch')) autoDispatch(s);
+  if (s.autoDispatch) autoDispatch(s);
   for (const r of s.riders) updateRider(s, r, dt);
   // 清理旧单
   if (s.orders.length > 80) s.orders = s.orders.filter((o) => o.status === 'open' || o.status === 'assigned' || o.status === 'picked' || s.clock - o.created < 30);
@@ -916,8 +933,21 @@ export function serialize(s: GameState): string { return JSON.stringify(s); }
 export function deserialize(json: string): GameState | null {
   try {
     const s = JSON.parse(json) as GameState;
-    if (!s || s.version !== VERSION || !Array.isArray(s.riders)) return null;
+    if (!s || !Array.isArray(s.riders)) return null;
+    if (s.version !== 1 && s.version !== VERSION) return null;
     s.queue ??= [];
+    s.flags ??= [];
+    s.seenEvents ??= [];
+    s.log ??= [];
+    s.history ??= [];
+    s.candidates ??= [];
+    s.rentPaid ??= [];
+    s.quitNotes ??= [];
+    s.affinity ??= {};
+    s.regularStage ??= {};
+    s.upgrades ??= [];
+    s.districts ??= ['laojie'];
+    if (s.version === 1) s.version = VERSION;
     return s;
   } catch { return null; }
 }

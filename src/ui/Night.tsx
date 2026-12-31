@@ -17,6 +17,7 @@ type Tab = 'ledger' | 'team' | 'hire' | 'station';
 
 export function Night({ s, bump, onSleep, toast }: { s: GameState; bump: () => void; onSleep: () => void; toast: (t: string) => void }) {
   const [tab, setTab] = useState<Tab>('ledger');
+  const [fireId, setFireId] = useState<string | null>(null);
   const act = (err: string | null, ok: string) => { if (err) { toast(err); } else { sfx('coin'); toast(ok); } bump(); };
   const wk = Math.ceil(s.day / 7);
   const left = wk * 7 - s.day;
@@ -26,7 +27,7 @@ export function Night({ s, bump, onSleep, toast }: { s: GameState; bump: () => v
         <h2>第 {s.day} 天 · 收工</h2>
         <span className="money">¥{Math.round(s.money)}</span>
         <span>★ {s.rep.toFixed(2)}</span>
-        <span style={{ opacity: 0.8, fontSize: 14 }}>{s.ending ? '这一季结束了' : left === 0 ? `明天开始第 ${wk + 1} 周` : `${left} 天后交房租 ¥${RENT[wk]}`}</span>
+        <span className="night-meta">{s.ending ? '这一季结束了' : left === 0 ? `明天开始第 ${wk + 1} 周` : `${left} 天后交房租 ¥${RENT[wk]}`}</span>
         <div className="tabs">
           {([['ledger', '今日账本'], ['team', `队伍 ${s.riders.length}/${MAX_RIDERS}`], ['hire', `招人 ${s.candidates.length}`], ['station', '站点与片区']] as Array<[Tab, string]>).map(([k, n]) => (
             <button key={k} className={`px-btn ${tab === k ? '' : 'ghost'}`} onClick={() => setTab(k)} aria-pressed={tab === k}>{n}</button>
@@ -38,7 +39,7 @@ export function Night({ s, bump, onSleep, toast }: { s: GameState; bump: () => v
       <div className="body">
         <div className="pane hand">
           {tab === 'ledger' && <Ledger s={s} />}
-          {tab === 'team' && <Team s={s} act={act} bump={bump} />}
+          {tab === 'team' && <Team s={s} act={act} bump={bump} fireId={fireId} setFireId={setFireId} />}
           {tab === 'hire' && <Hire s={s} act={act} />}
           {tab === 'station' && <Station s={s} act={act} bump={bump} />}
         </div>
@@ -53,8 +54,11 @@ function Ledger({ s }: { s: GameState }) {
   const net = st.income + st.tips - st.wages - st.costs;
   const hist = s.history.slice(-14);
   const max = Math.max(50, ...hist.map((h) => Math.abs(h.income)));
+  const advice = st.expired > 2 ? '今晚建议：人手可能不够，去招人或给累的人放假。' : st.late > 3 ? '今晚建议：超时偏多，优先买保温箱，或把提成调高一点留住人。' : s.money > 400 && s.riders.length < 4 ? '今晚建议：账上还宽裕，可以招一个人，高峰会轻松很多。' : '今晚建议：先看账，再决定要不要招人、买装备。';
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 1fr) minmax(280px, 1fr)', gap: 30 }}>
+    <div>
+      <p className="night-advice">{advice}</p>
+    <div className="ledger-grid">
       <div>
         <h3 style={{ marginTop: 0, fontSize: 24 }}>今天的账</h3>
         <table className="ledger"><tbody>
@@ -79,12 +83,13 @@ function Ledger({ s }: { s: GameState }) {
           {REGULARS.filter((r) => s.districts.some((d) => d === bDistrict(r.building))).map((r) => {
             const st2 = s.regularStage[r.id] ?? 0;
             return <div key={r.id} title={`${r.role} · 已见 ${st2}/3 段`} style={{ width: 64, textAlign: 'center', fontFamily: 'var(--ui)', fontSize: 12, opacity: st2 ? 1 : 0.5 }}>
-              <div style={{ width: 64, height: 74, overflow: 'hidden', borderRadius: 8, boxShadow: '0 0 0 2px #2b2420', background: '#f3e6c9' }}><Portrait spec={r.portrait} emotion={st2 >= 3 ? 'happy' : 'neutral'} size={64} /></div>
+              <div style={{ width: 64, height: 74, overflow: 'hidden', borderRadius: 8, boxShadow: '0 0 0 2px #2b2420', background: '#f3e6c9' }}><Portrait spec={r.portrait} emotion={st2 >= 3 ? 'happy' : 'neutral'} size={64} lite /></div>
               {st2 ? r.name : '？？？'}<div>{'●'.repeat(st2)}{'○'.repeat(3 - st2)}</div>
             </div>;
           })}
         </div>
       </div>
+    </div>
     </div>
   );
 }
@@ -94,7 +99,7 @@ function Meter({ k, v, c }: { k: string; v: number; c: string }) {
   return <div className="meter"><span>{k}</span><span className="b"><i style={{ width: `${v}%`, background: c }} /></span><span>{Math.round(v)}</span></div>;
 }
 
-function Team({ s, act, bump }: { s: GameState; act: (e: string | null, ok: string) => void; bump: () => void }) {
+function Team({ s, act, bump, fireId, setFireId }: { s: GameState; act: (e: string | null, ok: string) => void; bump: () => void; fireId: string | null; setFireId: (id: string | null) => void }) {
   return (
     <>
       <div className="slider">
@@ -122,7 +127,9 @@ function Team({ s, act, bump }: { s: GameState; act: (e: string | null, ok: stri
               {GEAR.filter((g) => g.id !== 'ebike' && !gearOwned(r, g.id) && !(g.id === 'bike' && r.vehicle !== 'ebike') && !(g.id === 'box5' && r.box < 4) && !(g.id === 'ebikePro' && r.vehicle === 'ebike')).map((g) => (
                 <button key={g.id} className="px-btn ghost" title={g.desc} disabled={s.money < g.price} onClick={() => act(buyGear(s, r.id, g.id), `${r.name} 换上了${g.name}`)}>{g.id === 'bike' ? '换单车（免车租）' : g.name} ¥{g.price}</button>
               ))}
-              {!r.isPlayer && <button className="px-btn ghost" onClick={() => { if (confirm(`真的让 ${r.name} 走吗？其他人心情会掉。`)) act(fire(s, r.id), `${r.name} 离开了`); }}>劝退</button>}
+              {!r.isPlayer && (fireId === r.id
+                ? <span className="confirm-row"><button className="px-btn" onClick={() => { act(fire(s, r.id), `${r.name} 离开了`); setFireId(null); }}>确认劝退</button><button className="px-btn ghost" onClick={() => setFireId(null)}>再想想</button></span>
+                : <button className="px-btn ghost" onClick={() => setFireId(r.id)}>劝退</button>)}
             </div>
           </div>
         ))}

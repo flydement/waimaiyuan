@@ -6,7 +6,7 @@ import { SYSTEM } from '../src/engine/content/system';
 import { NPCS } from '../src/engine/characters';
 import { REGULARS, REGULAR } from '../src/engine/regulars';
 import { BUILDING, MERCHANTS, BUILDINGS } from '../src/engine/data';
-import { assign, deserialize, newGame, nextDay, resolveEvent, serialize, startShift, tick } from '../src/engine/game';
+import { assign, deserialize, newGame, nextDay, recommendRider, resolveEvent, serialize, startDinner, startShift, tick } from '../src/engine/game';
 import { season } from '../scripts/sim';
 
 describe('地图', () => {
@@ -75,6 +75,23 @@ describe('一单的流程', () => {
     for (let i = 0; i < 4; i++) s.orders.push({ id: `x${i}`, merchantId: 'm_tangshui', buildingId: 'lj_enning', dish: 'a', fee: 8, created: 0, expires: 99, deadline: 99, readyAt: 0, status: 'open', room: '101' });
     expect([0, 1, 2, 3].map((i) => assign(s, `x${i}`, 'me'))).toEqual([true, true, true, false]);
   });
+  it('晚高峰开场也会很快来第一单', () => {
+    const s = newGame(11, '测', 'a');
+    s.queue = [];
+    startShift(s, 'lunch');
+    s.phase = 'break';
+    startDinner(s);
+    let guard = 0;
+    while (!s.orders.some((o) => o.status === 'open') && guard++ < 80) tick(s, 0.25);
+    expect(s.orders.some((o) => o.status === 'open')).toBe(true);
+  });
+  it('能给出推荐骑手', () => {
+    const s = newGame(8, '测', 'a');
+    s.queue = [];
+    startShift(s, 'lunch');
+    s.orders.push({ id: 'r1', merchantId: 'm_tangshui', buildingId: 'lj_enning', dish: 'a', fee: 8, created: 0, expires: 99, deadline: 99, readyAt: 0, status: 'open', room: '101' });
+    expect(recommendRider(s, 'r1')?.id).toBeTruthy();
+  });
 });
 
 describe('存档与赛季', () => {
@@ -86,6 +103,9 @@ describe('存档与赛季', () => {
     expect(t.money).toBe(1234);
     expect(t.day).toBe(2);
     expect(deserialize('{bad')).toBeNull();
+    const old = JSON.parse(serialize(s));
+    old.version = 1;
+    expect(deserialize(JSON.stringify(old))?.version).toBe(2);
   });
   it('机器人能跑完整个赛季，得到结局', () => {
     for (const seed of [1, 2, 3]) {
