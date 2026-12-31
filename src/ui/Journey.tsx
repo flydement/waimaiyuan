@@ -3,7 +3,7 @@ import { journeyBuilding, journeyMerchant, ownerPhotoOf } from '../engine/cast';
 import { ALBUM_PEOPLE, albumPersonOf } from '../engine/album';
 import {
   JOURNEY_DAYS, JOURNEY_SAVE, acceptOrder, buyUpgrade, canBuyUpgrade, choose, closeDay, communityScene, continueBeat,
-  currentWeather, deserializeJourney, goalStatus, nextJourneyDay, openStation, orderCustomerScene, orderShopScene,
+  currentWeather, deserializeJourney, goalStatus, nextJourneyDay, openStation, orderCustomerScene, orderIsHotFood, orderShopScene,
   riderMaxStamina, riderOf, riderRuns, riderSkill, riderTired, selectRider, serializeJourney, stageIndex, streetScene,
   todayOrders, weatherLabel, weekday,
   type Choice, type JourneyState,
@@ -92,7 +92,7 @@ export function Journey({ initial, onExit }: { initial: JourneyState; onExit: ()
           <span>{s.current.tag} · {s.current.dish}</span>
           <em>{journeyBuilding(s.current.buildingId).name} {s.current.room} · {s.current.customer}</em>
           <small>{s.current.note}</small>
-          <QualityMeter quality={s.current.quality} care={s.current.care} spilled={!!s.current.spilled} />
+          <QualityMeter quality={s.current.quality} care={s.current.care} spilled={!!s.current.spilled} hot={orderIsHotFood(s.current)} special={s.current.kind === 'special'} />
         </aside>
       )}
 
@@ -366,11 +366,13 @@ function Ending({ s, onAgain }: { s: JourneyState; onAgain: () => void }) {
   );
 }
 
-function QualityMeter({ quality, care, spilled }: { quality: number; care: number; spilled: boolean }) {
+function QualityMeter({ quality, care, spilled, hot, special }: { quality: number; care: number; spilled: boolean; hot: boolean; special: boolean }) {
   const q = Math.round(quality);
+  const label = qualityLabel(q, hot ? 'hot' : 'item');
+  const what = special ? '物品' : '餐品';
   return (
-    <div className="quality-meter" aria-label={`餐品状态 ${q}，${qualityLabel(q)}`}>
-      <span>餐品 {qualityLabel(q)}{spilled ? ' · 洒了一点' : ''}</span>
+    <div className="quality-meter" aria-label={`${what}状态 ${q}，${label}`}>
+      <span>{what} {label}{spilled ? ' · 洒了一点' : ''}</span>
       <i><b style={{ width: `${q}%` }} className={q >= 88 ? 'hot' : q >= 75 ? 'warm' : 'cool'} /></i>
       <span>用心 {care > 0 ? '●'.repeat(Math.min(care, 5)) : '–'}</span>
     </div>

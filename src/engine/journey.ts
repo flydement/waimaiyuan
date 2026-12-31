@@ -657,7 +657,7 @@ function shopBeat(s: JourneyState): Beat {
   const story = s.current!.storyId ? ERRAND_STORY[s.current!.storyId] : null;
   const own = !story ? MERCHANT_TALK[m.id] : null;
   const talk = story
-    ? story.shop
+    ? { ...story.shop, choices: withStoryCare(story.shop.choices) }
     : own
       ? {
         title: own.title,
@@ -765,7 +765,7 @@ function customerTalk(s: JourneyState): { title: string; text: string; choices: 
     return {
       title: talk.title,
       text: talk.text.replaceAll('{customer}', o.customer),
-      choices: talk.choices.map((c) => ({ ...c, label: c.label.replaceAll('{customer}', o.customer), result: c.result.replaceAll('{customer}', o.customer) })),
+      choices: withStoryCare(talk.choices.map((c) => ({ ...c, label: c.label.replaceAll('{customer}', o.customer), result: c.result.replaceAll('{customer}', o.customer) }))),
     };
   }
   const scene = customerSceneOf(o.buildingId);
@@ -1218,6 +1218,19 @@ export function todayOrders(s: JourneyState): number {
 
 export function stageIndex(stage: Stage): number {
   return ({ station: 0, street: 1, shop: 2, community: 3, home: 4, journal: 5, ending: 5 } as const)[stage];
+}
+
+/** 小馆和烧烤摊出的是热菜，其余是饮品、轻食或物品。 */
+export function orderIsHotFood(order: JourneyOrder): boolean {
+  if (order.kind !== 'food') return false;
+  const scene = shopSceneOf(order.merchantId);
+  return scene === 'shop_noodle' || scene === 'shop_bbq';
+}
+
+const CAREFUL_WORDS = /核对|确认|护|封|放稳|稳稳|按备注|单独|托/;
+/** 急件故事里的选项没写用心程度时，按动作补上：核对、护好、按备注这类算用心。 */
+function withStoryCare(choices: Choice[]): Choice[] {
+  return choices.map((c) => (c.care === undefined && CAREFUL_WORDS.test(c.label) ? { ...c, care: 1 } : c));
 }
 
 export function orderShopScene(order: JourneyOrder): ShopSceneId {

@@ -83,11 +83,18 @@ export function starText(stars: number): string {
   return '★'.repeat(stars) + '☆'.repeat(5 - stars);
 }
 
-export function qualityLabel(q: number): string {
-  if (q >= 88) return '刚出锅';
-  if (q >= 75) return '还热乎';
-  if (q >= 58) return '温的';
-  return '凉了些';
+/** 热菜用「刚出锅」这类说法；饮品、花束、药品等用不带温度的说法。 */
+export function qualityLabel(q: number, kind: 'hot' | 'item' = 'hot'): string {
+  if (kind === 'hot') {
+    if (q >= 88) return '刚出锅';
+    if (q >= 75) return '还热乎';
+    if (q >= 58) return '温的';
+    return '凉了些';
+  }
+  if (q >= 88) return '完好如初';
+  if (q >= 75) return '状态不错';
+  if (q >= 58) return '有点走样';
+  return '不太好了';
 }
 
 export type GoalId = 'stars3' | 'special2' | 'regular' | 'nospill' | 'rain' | 'districts3' | 'warm10';
