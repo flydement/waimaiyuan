@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BUILDING, MERCHANT } from '../engine/data';
+import { journeyBuilding, journeyMerchant } from '../engine/cast';
+import { ALBUM_PEOPLE, albumPersonOf } from '../engine/album';
 import {
-  JOURNEY_DAYS, JOURNEY_SAVE, acceptOrder, choose, closeDay, continueBeat, deserializeJourney,
-  nextJourneyDay, openStation, riderOf, selectRider, serializeJourney, stageIndex, todayOrders, weekday,
+  JOURNEY_DAYS, JOURNEY_SAVE, acceptOrder, choose, closeDay, continueBeat, currentWeather, deserializeJourney,
+  nextJourneyDay, openStation, riderOf, selectRider, serializeJourney, stageIndex, todayOrders, weatherLabel, weekday,
   type JourneyState,
 } from '../engine/journey';
 import { sceneUrl } from '../assets';
@@ -19,6 +20,7 @@ const STAGES = [
 
 export function Journey({ initial, onExit }: { initial: JourneyState; onExit: () => void }) {
   const [s, setS] = useState(initial);
+  const [albumOpen, setAlbumOpen] = useState(false);
   const save = (next: JourneyState) => {
     setS(next);
     try { localStorage.setItem(JOURNEY_SAVE, serializeJourney(next)); } catch { /* 存不下就算了 */ }
@@ -26,6 +28,8 @@ export function Journey({ initial, onExit }: { initial: JourneyState; onExit: ()
   const scene = s.beat?.scene ?? (s.stage === 'journal' || s.stage === 'ending' ? 'station' : 'station');
   const rider = riderOf(s);
   const currentStage = stageIndex(s.stage);
+  const weather = currentWeather(s);
+  const raining = weather === 'rain' && (s.stage === 'street' || scene === 'street_rain');
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -40,11 +44,12 @@ export function Journey({ initial, onExit }: { initial: JourneyState; onExit: ()
     <div className="journey">
       <div className="journey-bg" style={{ backgroundImage: `url(${sceneUrl(scene)})` }} />
       <div className="journey-veil" />
+      {raining && <div className="rain-layer" aria-hidden="true" />}
       <div className="scene-caption">{sceneLabel(scene)}</div>
       <header className="journey-hud">
         <div>
           <b>外卖员</b>
-          <span>第 {s.day}/{JOURNEY_DAYS} 天 · {weekday(s.day)} · {periodLabel(s.period)}</span>
+          <span>第 {s.day}/{JOURNEY_DAYS} 天 · {weekday(s.day)} · {periodLabel(s.period)} · {weatherLabel(weather)}</span>
         </div>
         <ol className="stage-bar" aria-label="配送进度">
           {STAGES.map(([id, label], i) => (
@@ -52,13 +57,14 @@ export function Journey({ initial, onExit }: { initial: JourneyState; onExit: ()
           ))}
         </ol>
         <div className="journey-meta">暖意 {s.warmth} · 今日送达 {todayOrders(s)} 单</div>
+        <button className="album-btn" onClick={() => { sfx('click'); setAlbumOpen(true); }}>烟火图鉴 {s.album.length}/{ALBUM_PEOPLE.length}</button>
       </header>
 
       {s.current && s.stage !== 'station' && s.stage !== 'journal' && s.stage !== 'ending' && (
         <aside className="order-slip" aria-label="这一单">
-          <b>{MERCHANT[s.current.merchantId].name}</b>
-          <span>{s.current.dish}</span>
-          <em>{BUILDING[s.current.buildingId].name} {s.current.room} · {s.current.customer}</em>
+          <b>{journeyMerchant(s.current.merchantId).name}</b>
+          <span>{s.current.tag} · {s.current.dish}</span>
+          <em>{journeyBuilding(s.current.buildingId).name} {s.current.room} · {s.current.customer}</em>
           <small>{s.current.note}</small>
         </aside>
       )}
@@ -71,8 +77,9 @@ export function Journey({ initial, onExit }: { initial: JourneyState; onExit: ()
           onContinue={() => { sfx('click'); save(continueBeat(s)); }}
         />
       )}
-      {s.stage === 'journal' && <Journal s={s} onNext={() => save(nextJourneyDay(s))} />}
+      {s.stage === 'journal' && <Journal s={s} onNext={() => save(nextJourneyDay(s))} onAlbum={() => setAlbumOpen(true)} />}
       {s.stage === 'ending' && <Ending s={s} onAgain={() => { localStorage.removeItem(JOURNEY_SAVE); onExit(); }} />}
+      {albumOpen && <AlbumPanel s={s} onClose={() => setAlbumOpen(false)} />}
       <div className="journey-rider-chip">
         <PhotoPortrait id={rider.photoId} name={rider.name} size={42} />
         <span>{rider.name} 在跑这一段</span>
@@ -89,11 +96,26 @@ function sceneLabel(id: string) {
     station: '老街配送站',
     street_day: '午后街巷',
     street_evening: '傍晚灯火',
+    street_rain: '雨夜霓虹街',
     shop_noodle: '烟火小馆',
-    shop_tea: '饮品烘焙店',
+    shop_tea: '饮品店',
+    shop_bbq: '夜市烧烤取餐台',
+    shop_bakery: '轻食烘焙吧台',
+    shop_mart: '便利店取货区',
+    shop_flower: '街角花店',
+    shop_pharmacy: '24小时药房',
+    shop_pet: '萌宠生活馆',
+    shop_cake: '手工蛋糕工坊',
     community_old: '老式居民区',
     community_modern: '现代小区',
     customer_home: '家门口',
+    customer_office: '写字楼前台',
+    customer_dorm: '宿舍楼门口',
+    customer_villa: '洋房入户玄关',
+    customer_hotel: '精品酒店客房',
+    customer_hospital: '医院住院部走廊',
+    customer_bar: '街角复古清吧',
+    customer_park: '滨江公园江畔',
   } as Record<string, string>)[id] ?? '临江市';
 }
 
@@ -126,10 +148,11 @@ function Station({ s, onRider, onAccept, onStart, onClose }: {
           {s.orders.length > 0 ? (
             <div className="order-cards">
               {s.orders.map((o) => (
-                <button key={o.id} className="order-card" onClick={() => onAccept(o.id)}>
-                  <b>{MERCHANT[o.merchantId].name}</b>
+                <button key={o.id} className={`order-card ${o.kind === 'special' ? 'special' : ''}`} onClick={() => onAccept(o.id)}>
+                  <i className={`order-tag ${o.kind}`}>{o.tag}</i>
+                  <b>{journeyMerchant(o.merchantId).name}</b>
                   <span>{o.dish}</span>
-                  <em>{BUILDING[o.buildingId].name} {o.room} · {o.customer}</em>
+                  <em>{journeyBuilding(o.buildingId).name} {o.room} · {o.customer}</em>
                   <small>{o.note}</small>
                 </button>
               ))}
@@ -146,13 +169,29 @@ function Station({ s, onRider, onAccept, onStart, onClose }: {
 
 function BeatView({ s, onChoose, onContinue }: { s: JourneyState; onChoose: (i: number) => void; onContinue: () => void }) {
   const beat = s.beat!;
-  const tone = beat.speakerId.startsWith('o_') ? 'merchant' : beat.speakerId.startsWith('r_') ? 'regular' : 'customer';
+  const rider = riderOf(s);
+  const leftSpeaking = beat.speakerId === beat.leftId;
+  const rightSpeaking = !!beat.rightId && beat.speakerId === beat.rightId;
   return (
-    <div className="beat-stage">
-      <PhotoPortrait id={beat.speakerId} name={beat.speakerName} role={beat.speakerRole} size={148} tone={tone} className="beat-portrait" />
-      <div className="journey-panel beat-panel">
+    <div className="vn-stage">
+      {beat.eventTag && <div className="event-tag">{beat.eventTag}</div>}
+      <div className={`vn-cast left ${leftSpeaking ? 'speaking' : 'waiting'}`}>
+        <PhotoPortrait id={beat.leftId} name={rider.name} variant="stage" />
+      </div>
+      {beat.rightId && (
+        <div className={`vn-cast right ${rightSpeaking ? 'speaking' : 'waiting'}`}>
+          <PhotoPortrait id={beat.rightId} name={beat.speakerName} variant="stage" />
+        </div>
+      )}
+      <div className="journey-panel beat-panel vn-dialog">
+        <div className="vn-speaker">
+          <PhotoPortrait id={beat.speakerId} name={beat.speakerName} size={52} variant="avatar" />
+          <div>
+            <b>{beat.speakerName}</b>
+            <span>{beat.speakerRole}</span>
+          </div>
+        </div>
         <div className="beat-copy">
-          <div className="kicker">{beat.speakerName} · {beat.speakerRole}</div>
           <h2>{beat.title}</h2>
           <p>{beat.text}</p>
           {!s.pendingResult && (
@@ -172,7 +211,7 @@ function BeatView({ s, onChoose, onContinue }: { s: JourneyState; onChoose: (i: 
   );
 }
 
-function Journal({ s, onNext }: { s: JourneyState; onNext: () => void }) {
+function Journal({ s, onNext, onAlbum }: { s: JourneyState; onNext: () => void; onAlbum: () => void }) {
   const moments = useMemo(() => s.today.map((x) => x.moment), [s.today]);
   return (
     <div className="journey-panel journal-panel">
@@ -188,7 +227,44 @@ function Journal({ s, onNext }: { s: JourneyState; onNext: () => void }) {
         {grouped(s.today).length ? grouped(s.today).map((e) => <li key={e.orderId}><b>{e.merchant} → {e.building}</b><span>{e.rider} · {e.dish}</span><em>{e.moments.join(' · ')}</em></li>) : <li>今天还没写下新的一页。</li>}
       </ul>
       {moments.length > 0 && <div className="journal-warm">暖心片刻：{moments.slice(-3).join(' · ')}</div>}
-      <button className="warm-btn" onClick={onNext}>{s.day >= JOURNEY_DAYS ? '合上手账' : '睡一觉，明天见'}</button>
+      <div className="journal-actions">
+        <button className="warm-btn ghost" onClick={onAlbum}>打开烟火图鉴</button>
+        <button className="warm-btn" onClick={onNext}>{s.day >= JOURNEY_DAYS ? '合上手账' : '睡一觉，明天见'}</button>
+      </div>
+    </div>
+  );
+}
+
+function AlbumPanel({ s, onClose }: { s: JourneyState; onClose: () => void }) {
+  const unlocked = new Map(s.album.map((x) => [x.id, x]));
+  return (
+    <div className="album-mask" role="dialog" aria-label="烟火图鉴">
+      <div className="album-panel">
+        <div className="album-head">
+          <div>
+            <div className="kicker">遇见的人</div>
+            <h2>城市烟火图鉴</h2>
+            <p>已经遇见 {s.album.length} / {ALBUM_PEOPLE.length} 位。老板、顾客和保安大叔都会把故事留在这里。</p>
+          </div>
+          <button className="warm-btn ghost" onClick={onClose}>合上图鉴</button>
+        </div>
+        <div className="album-grid">
+          {ALBUM_PEOPLE.map((person) => {
+            const hit = unlocked.get(person.id);
+            const meta = albumPersonOf(person.id)!;
+            return (
+              <article key={person.id} className={`album-card ${hit ? 'on' : 'locked'}`}>
+                {hit ? <PhotoPortrait id={meta.photoId} name={meta.name} size={72} variant="avatar" /> : <div className="album-lock">?</div>}
+                <div>
+                  <b>{hit ? meta.name : '尚未遇见'}</b>
+                  <span>{hit ? meta.role : '继续跑单，就会遇见'}</span>
+                  {hit?.fragments.length ? <em>{hit.fragments.slice(-2).join(' · ')}</em> : null}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
