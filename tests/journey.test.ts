@@ -4,6 +4,7 @@ import { BUILDINGS, MERCHANTS } from '../src/engine/data';
 import {
   BUILDING_CUSTOMER_SCENE, CUSTOMER_SCENES, MERCHANT_OWNER_PHOTO, MERCHANT_SHOP_SCENE, SHOP_SCENES,
   customerSceneOf, ownerPhotoOf, shopSceneOf,
+  journeyMerchant,
 } from '../src/engine/cast';
 import { ALBUM_PEOPLE } from '../src/engine/album';
 import { ERRAND_STORIES, HOTEL, HOSPITAL, BAR, PARK, SPECIAL_MERCHANTS } from '../src/engine/errands';
@@ -436,6 +437,19 @@ describe('剧情和人物对得上', () => {
       for (const o of s.orders) expect(nameFitsPhoto(o.customer, o.customerPhotoId), `${seed} ${o.customer} ${o.customerPhotoId}`).toBe(true);
       s = openStation(s, 'evening');
       for (const o of s.orders) expect(nameFitsPhoto(o.customer, o.customerPhotoId), `${seed} ${o.customer} ${o.customerPhotoId}`).toBe(true);
+    }
+  });
+
+  it('熟客的餐从真卖这道菜的店里取，公园长椅没有门牌号', () => {
+    for (let seed = 1; seed <= 80; seed++) {
+      let s = openStation(newJourney(seed, '阿远', 'a'), 'noon');
+      for (const period of ['noon', 'evening'] as const) {
+        s = openStation(s, period);
+        for (const o of s.orders) {
+          if (o.kind === 'food') expect(journeyMerchant(o.merchantId).dishes, `${seed} ${o.dish}`).toContain(o.dish);
+          if (orderCustomerScene(o) === 'customer_park') expect(o.room).toBe('');
+        }
+      }
     }
   });
 

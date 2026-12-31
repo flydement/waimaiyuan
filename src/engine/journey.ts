@@ -1,4 +1,4 @@
-import { BUILDING, DISTRICT, WEEKDAYS } from './data';
+import { BUILDING, DISTRICT, MERCHANTS, WEEKDAYS } from './data';
 import { REGULAR } from './regulars';
 import type { SceneId } from '../assets';
 import {
@@ -380,6 +380,12 @@ function stationBeat(s: JourneyState): Beat {
   };
 }
 
+/** 公园长椅没有门牌号，其他地方按楼层编一个。 */
+function roomFor(s: JourneyState, b: { id: string; floors: number }): string {
+  const room = `${1 + Math.floor(rand(s) * Math.max(1, b.floors))}0${1 + Math.floor(rand(s) * 6)}`;
+  return customerSceneOf(b.id) === 'customer_park' ? '' : room;
+}
+
 function pickCustomerName(s: JourneyState, buildingId: string, photo: CustomerPhotoId): string {
   const scene = customerSceneOf(buildingId);
   if (scene === 'customer_office') return pick(s, [...HOME_NAMES.office]);
@@ -394,11 +400,16 @@ function pickCustomerName(s: JourneyState, buildingId: string, photo: CustomerPh
 
 function foodOrder(s: JourneyState, period: Period, shop: ShopSceneId, home: CustomerSceneId, idx: number): JourneyOrder {
   const shops = merchantsForShop(shop);
-  const m = pick(s, shops.length ? shops : merchantsForShop('shop_noodle'));
+  let m = pick(s, shops.length ? shops : merchantsForShop('shop_noodle'));
   const homes = buildingsForCustomer(home);
   const b = pick(s, homes.length ? homes : Object.values(BUILDING));
   const reg = Object.values(REGULAR).find((r) => r.building === b.id && !REGULARS_WITHOUT_ARC.includes(r.id) && REGULAR_ARC[r.id]);
   const regularId = reg && rand(s) < 0.5 ? reg.id : undefined;
+  // 熟客点的是固定那一样，要从真卖这样东西的店里取，不能让轻食店做芋泥卷。
+  if (regularId) {
+    const seller = MERCHANTS.find((x) => x.dishes.includes(REGULAR[regularId].order));
+    if (seller) m = seller;
+  }
   const elderHint = !regularId && customerSceneOf(b.id) === 'customer_home' && rand(s) < 0.35;
   const arc = regularId ? REGULAR_ARC[regularId] : null;
   const photo = arc ? arc.photo : customerPhotoOf(b.id, undefined, elderHint);
@@ -446,7 +457,7 @@ function specialOrder(s: JourneyState, period: Period, storyId: string, idx: num
     note: story.note,
     customer: names.length ? pick(s, names) : pickCustomerName(s, b.id, photo),
     customerPhotoId: photo,
-    room: `${1 + Math.floor(rand(s) * Math.max(1, b.floors))}0${1 + Math.floor(rand(s) * 6)}`,
+    room: roomFor(s, b),
     period,
     kind: 'special',
     tag: story.tag,

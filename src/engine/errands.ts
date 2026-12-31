@@ -72,7 +72,7 @@ export const ERRAND_STORIES: ErrandStory[] = [
     merchantId: 'm_flower',
     item: '红玫瑰花束',
     note: '贺卡请一起送到，路上避风，别把花瓣吹乱。',
-    destScenes: ['customer_office', 'customer_home', 'customer_hotel', 'customer_park'],
+    destScenes: ['customer_office', 'customer_home', 'customer_hotel'],
     customerPhoto: 'customer_mom',
     customerNames: ['林小姐', '陈小姐', '周小姐', '何小姐'],
     setsFlag: 'flower',
