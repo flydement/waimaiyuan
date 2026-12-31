@@ -4,6 +4,7 @@
 
 - 默认玩法是五段沉浸配送：站点接单 → 街道骑行 → 到店取餐 → 穿过小区 → 家门口送达。
 - 画面走精致半写实国漫插画风。立绘和场景放在 `public/assets/`，路径通过 `import.meta.env.BASE_URL` 拼接，方便 GitHub Pages。
+- 取餐覆盖烟火小馆、饮品店、烧烤、烘焙轻食和便利店；送达覆盖家门口、写字楼、宿舍楼和洋房玄关。老板与客户都有对应立绘、头像和对话。
 - 收工后写「今日配送手账」，回顾走过的街、进过的店和遇到的人。
 - 旧的像素派单规则仍留在 `src/engine/game.ts`，测试和赛季模拟继续覆盖它们。
 
@@ -22,6 +23,8 @@ npm run build
 
 - `src/engine/journey.ts` 沉浸配送流程。
 - `src/engine/game.ts` 旧的派单经营规则。
-- `src/render/PhotoPortrait.tsx` 角色立绘；没有专属图时用暖色卡片降级。
+- `src/engine/cast.ts` 店铺 / 目的地场景与老板、客户立绘映射。
+- `src/engine/content/journeyEvents.ts` 街道、店里、小区和门口的中途事件。
+- `src/render/PhotoPortrait.tsx` 角色立绘与对话头像。
 - `public/assets/portraits/` 与 `public/assets/scenes/` 角色和场景图。
 - `src/ui/Journey.tsx` 默认界面。

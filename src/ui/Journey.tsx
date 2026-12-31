@@ -90,10 +90,16 @@ function sceneLabel(id: string) {
     street_day: '午后街巷',
     street_evening: '傍晚灯火',
     shop_noodle: '烟火小馆',
-    shop_tea: '饮品烘焙店',
+    shop_tea: '饮品店',
+    shop_bbq: '夜市烧烤取餐台',
+    shop_bakery: '轻食烘焙吧台',
+    shop_mart: '便利店取货区',
     community_old: '老式居民区',
     community_modern: '现代小区',
     customer_home: '家门口',
+    customer_office: '写字楼前台',
+    customer_dorm: '宿舍楼门口',
+    customer_villa: '洋房入户玄关',
   } as Record<string, string>)[id] ?? '临江市';
 }
 
@@ -146,13 +152,29 @@ function Station({ s, onRider, onAccept, onStart, onClose }: {
 
 function BeatView({ s, onChoose, onContinue }: { s: JourneyState; onChoose: (i: number) => void; onContinue: () => void }) {
   const beat = s.beat!;
-  const tone = beat.speakerId.startsWith('o_') ? 'merchant' : beat.speakerId.startsWith('r_') ? 'regular' : 'customer';
+  const rider = riderOf(s);
+  const leftSpeaking = beat.speakerId === beat.leftId;
+  const rightSpeaking = !!beat.rightId && beat.speakerId === beat.rightId;
   return (
-    <div className="beat-stage">
-      <PhotoPortrait id={beat.speakerId} name={beat.speakerName} role={beat.speakerRole} size={148} tone={tone} className="beat-portrait" />
-      <div className="journey-panel beat-panel">
+    <div className="vn-stage">
+      {beat.eventTag && <div className="event-tag">{beat.eventTag}</div>}
+      <div className={`vn-cast left ${leftSpeaking ? 'speaking' : 'waiting'}`}>
+        <PhotoPortrait id={beat.leftId} name={rider.name} variant="stage" />
+      </div>
+      {beat.rightId && (
+        <div className={`vn-cast right ${rightSpeaking ? 'speaking' : 'waiting'}`}>
+          <PhotoPortrait id={beat.rightId} name={beat.speakerName} variant="stage" />
+        </div>
+      )}
+      <div className="journey-panel beat-panel vn-dialog">
+        <div className="vn-speaker">
+          <PhotoPortrait id={beat.speakerId} name={beat.speakerName} size={52} variant="avatar" />
+          <div>
+            <b>{beat.speakerName}</b>
+            <span>{beat.speakerRole}</span>
+          </div>
+        </div>
         <div className="beat-copy">
-          <div className="kicker">{beat.speakerName} · {beat.speakerRole}</div>
           <h2>{beat.title}</h2>
           <p>{beat.text}</p>
           {!s.pendingResult && (

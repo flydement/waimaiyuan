@@ -1,9 +1,15 @@
-import { BUILDING, MERCHANT, MERCHANTS, WEEKDAYS } from './data';
-import { REGULAR, REGULARS } from './regulars';
+import { BUILDING, DISTRICT, MERCHANT, WEEKDAYS } from './data';
+import { REGULAR } from './regulars';
 import type { SceneId } from '../assets';
+import {
+  CUSTOMER_SCENES, SHOP_SCENES, buildingsForCustomer, customerPhotoOf, customerRoleLabel,
+  customerSceneOf, merchantsForShop, ownerPhotoOf, ownerRoleLabel, shopSceneOf,
+  type CustomerPhotoId, type CustomerSceneId, type ShopSceneId,
+} from './cast';
+import { JOURNEY_EVENT, JOURNEY_EVENTS, type JourneyEvent, type JourneyEventStage } from './content/journeyEvents';
 
-export const JOURNEY_VERSION = 1;
-export const JOURNEY_SAVE = 'waimaiyuan.journey.v1';
+export const JOURNEY_VERSION = 2;
+export const JOURNEY_SAVE = 'waimaiyuan.journey.v2';
 export const JOURNEY_DAYS = 7;
 
 export type Period = 'morning' | 'noon' | 'evening' | 'night';
@@ -23,6 +29,7 @@ export interface JourneyOrder {
   dish: string;
   note: string;
   customer: string;
+  customerPhotoId: CustomerPhotoId;
   room: string;
   regularId?: string;
   period: Period;
@@ -44,6 +51,10 @@ export interface Beat {
   title: string;
   text: string;
   choices: Choice[];
+  leftId: string;
+  rightId: string | null;
+  eventTag?: string;
+  eventId?: string;
 }
 
 export interface JournalEntry {
@@ -71,6 +82,7 @@ export interface JourneyState {
   orders: JourneyOrder[];
   current: JourneyOrder | null;
   beat: Beat | null;
+  beatQueue: Beat[];
   pendingResult: string | null;
   warmth: number;
   delivered: number;
@@ -80,10 +92,18 @@ export interface JourneyState {
   streets: string[];
   shops: string[];
   homes: string[];
+  usedEvents: string[];
   ending: string | null;
 }
 
-const TEA = new Set(['m_tangshui', 'm_kafei', 'm_naicha', 'm_guoqie', 'm_cake', 'm_xuezhang', 'm_qingshi']);
+const HOME_NAMES = {
+  mom: ['周女士', '苏姐', '何小姐', '林太太'],
+  elder: ['何奶奶', '梁阿婆', '陈奶奶', '周婆婆'],
+  office: ['林先生', '陈经理', '周工', '何小姐'],
+  student: ['林同学', '陈同学', '小周同学', '阿宁同学'],
+  villa: ['顾女士', '沈小姐', '林太太', '江女士'],
+} as const;
+
 const NOTES = [
   '汤洒了不好交代，袋子请再扎紧一点。',
   '孩子刚睡，到了请轻按门铃。',
@@ -105,6 +125,15 @@ const pick = <T>(s: JourneyState, a: T[]): T => a[Math.floor(rand(s) * a.length)
 
 function clone<T>(v: T): T { return JSON.parse(JSON.stringify(v)) as T; }
 
+function shuffle<T>(s: JourneyState, items: T[]): T[] {
+  const a = [...items];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rand(s) * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
 export function newJourney(seed: number, playerName: string, look: 'a' | 'b'): JourneyState {
   const name = playerName.trim() || '阿远';
   const s: JourneyState = {
@@ -115,8 +144,9 @@ export function newJourney(seed: number, playerName: string, look: 'a' | 'b'): J
       { id: 'xiaoman', name: '小满', photoId: 'xiaoman', role: '老街骑手' },
       { id: 'daliu', name: '大刘', photoId: 'daliu', role: '老骑手' },
     ],
-    riderId: 'me', orders: [], current: null, beat: null, pendingResult: null,
-    warmth: 0, delivered: 0, today: [], journal: [], met: ['laozhou'], streets: [], shops: [], homes: [], ending: null,
+    riderId: 'me', orders: [], current: null, beat: null, beatQueue: [], pendingResult: null,
+    warmth: 0, delivered: 0, today: [], journal: [], met: ['laozhou'], streets: [], shops: [], homes: [],
+    usedEvents: [], ending: null,
   };
   s.beat = stationBeat(s);
   return s;
@@ -131,7 +161,11 @@ export function riderOf(s: JourneyState): JourneyRider {
 }
 
 export function shopScene(merchantId: string): SceneId {
-  return TEA.has(merchantId) ? 'shop_tea' : 'shop_noodle';
+  return shopSceneOf(merchantId);
+}
+
+export function customerScene(buildingId: string): SceneId {
+  return customerSceneOf(buildingId);
 }
 
 export function communityScene(buildingId: string): SceneId {
@@ -143,14 +177,38 @@ export function streetScene(period: Period): SceneId {
   return period === 'evening' || period === 'night' ? 'street_evening' : 'street_day';
 }
 
+function bareNote(note: string): string {
+  return note.replace(/[。！？.!?]+$/g, '');
+}
+
+function fill(s: JourneyState, text: string): string {
+  const o = s.current;
+  const m = o ? MERCHANT[o.merchantId] : null;
+  const b = o ? BUILDING[o.buildingId] : null;
+  return text
+    .replaceAll('{rider}', riderOf(s).name)
+    .replaceAll('{merchant}', m?.name ?? '店里')
+    .replaceAll('{building}', b?.name ?? '楼下')
+    .replaceAll('{customer}', o?.customer ?? '客户')
+    .replaceAll('{dish}', o?.dish ?? '这份餐')
+    .replaceAll('{owner}', m?.owner.name ?? '老板')
+    .replaceAll('{note}', o ? bareNote(o.note) : '')
+    .replaceAll('{player}', s.playerName);
+}
+
+function riderBeatBase(s: JourneyState): Pick<Beat, 'leftId' | 'rightId'> {
+  return { leftId: riderOf(s).photoId, rightId: null };
+}
+
 function stationBeat(s: JourneyState): Beat {
   const morning = s.period === 'morning';
   const evening = s.period === 'evening';
   const emptyEvening = evening && s.orders.length === 0 && s.today.length > 0;
+  const speakerId = morning ? 'laozhou' : riderOf(s).photoId;
   return {
     stage: 'station',
     scene: 'station',
-    speakerId: morning ? 'laozhou' : riderOf(s).photoId,
+    speakerId,
     speakerName: morning ? '老周' : riderOf(s).name,
     speakerRole: morning ? '老站长' : riderOf(s).role,
     title: morning ? '清晨的站点' : emptyEvening ? '灯还亮着' : evening ? '傍晚回到站里' : '午后的站点',
@@ -162,25 +220,43 @@ function stationBeat(s: JourneyState): Beat {
           ? '街灯亮起来了。墙上还有几张晚间的单。想再送一单就挑一张；想收工，就写下今天的手账。'
           : '车筐里还留着刚才那单的温度。想再送一单，就从墙上的卡片里挑；想收工，就写下今天的手账。',
     choices: [],
+    leftId: speakerId,
+    rightId: null,
   };
 }
 
+function pickCustomerName(s: JourneyState, buildingId: string, photo: CustomerPhotoId): string {
+  const scene = customerSceneOf(buildingId);
+  if (scene === 'customer_office') return pick(s, [...HOME_NAMES.office]);
+  if (scene === 'customer_dorm') return pick(s, [...HOME_NAMES.student]);
+  if (scene === 'customer_villa') return pick(s, [...HOME_NAMES.villa]);
+  return photo === 'customer_elder' ? pick(s, [...HOME_NAMES.elder]) : pick(s, [...HOME_NAMES.mom]);
+}
+
 export function rollOrders(s: JourneyState, period: Period): JourneyOrder[] {
-  const pool = MERCHANTS.filter((m) => m.district === 'laojie' || s.day >= 2);
+  const shopPicks = shuffle(s, [...SHOP_SCENES]).slice(0, 3) as ShopSceneId[];
+  let homePicks = shuffle(s, [...CUSTOMER_SCENES]).slice(0, 3) as CustomerSceneId[];
+  if (!homePicks.some((x) => x === 'customer_home' || x === 'customer_villa')) {
+    homePicks = [...homePicks.slice(0, 2), rand(s) < 0.5 ? 'customer_home' : 'customer_villa'];
+  }
   const out: JourneyOrder[] = [];
   for (let i = 0; i < 3; i++) {
-    const m = pick(s, pool);
-    const buildings = Object.values(BUILDING).filter((b) => b.district === m.district || rand(s) < 0.35);
-    const b = pick(s, buildings.length ? buildings : Object.values(BUILDING));
-    const reg = REGULARS.find((r) => r.building === b.id);
-    const regularId = reg && rand(s) < 0.45 ? reg.id : undefined;
+    const shops = merchantsForShop(shopPicks[i]);
+    const m = pick(s, shops.length ? shops : merchantsForShop('shop_noodle'));
+    const homes = buildingsForCustomer(homePicks[i]);
+    const b = pick(s, homes.length ? homes : Object.values(BUILDING));
+    const reg = Object.values(REGULAR).find((r) => r.building === b.id);
+    const regularId = reg && rand(s) < 0.4 ? reg.id : undefined;
+    const elderHint = !regularId && customerSceneOf(b.id) === 'customer_home' && rand(s) < 0.35;
+    const photo = customerPhotoOf(b.id, regularId, elderHint);
     out.push({
       id: `d${s.day}-${period}-${i}-${Math.floor(rand(s) * 999)}`,
       merchantId: m.id,
       buildingId: b.id,
       dish: regularId ? REGULAR[regularId].order : pick(s, m.dishes),
       note: pick(s, NOTES),
-      customer: regularId ? REGULAR[regularId].name : pick(s, ['陈小姐', '阿强', '林姐', '周伯', '小雨', '何生']),
+      customer: regularId ? REGULAR[regularId].name : pickCustomerName(s, b.id, photo),
+      customerPhotoId: photo,
       room: `${1 + Math.floor(rand(s) * Math.max(1, b.floors))}0${1 + Math.floor(rand(s) * 6)}`,
       regularId,
       period,
@@ -195,6 +271,7 @@ export function openStation(s: JourneyState, period: Period = s.period === 'morn
   n.stage = 'station';
   n.current = null;
   n.pendingResult = null;
+  n.beatQueue = [];
   n.orders = rollOrders(n, n.period);
   n.beat = stationBeat(n);
   return n;
@@ -207,6 +284,11 @@ export function selectRider(s: JourneyState, riderId: string): JourneyState {
   return n;
 }
 
+function setBeats(s: JourneyState, beats: Beat[]) {
+  s.beat = beats[0] ?? null;
+  s.beatQueue = beats.slice(1);
+}
+
 export function acceptOrder(s: JourneyState, orderId: string): JourneyState {
   const n = clone(s);
   const order = n.orders.find((o) => o.id === orderId);
@@ -214,9 +296,8 @@ export function acceptOrder(s: JourneyState, orderId: string): JourneyState {
   n.current = order;
   n.orders = n.orders.filter((o) => o.id !== orderId);
   n.period = order.period;
-  n.stage = 'street';
   n.pendingResult = null;
-  n.beat = streetBeat(n);
+  enterStreet(n);
   if (!n.streets.includes(streetScene(n.period))) n.streets.push(streetScene(n.period));
   return n;
 }
@@ -245,33 +326,82 @@ function streetBeat(s: JourneyState): Beat {
         { label: '走林荫大路，把车骑稳一点', result: '树荫把阳光切碎。你听见自己的呼吸，也听见箱子轻轻晃。', warmth: 1, note: '走了林荫大路' },
         { label: '扶起路边倒下的单车', result: '车主从店里跑出来道谢。你拍拍手上的灰，继续往前。', warmth: 2, note: '扶起了一辆倒下的单车' },
       ],
+    ...riderBeatBase(s),
+  };
+}
+
+function shopTalk(scene: ShopSceneId, owner: string, dish: string, note: string): { title: string; text: string; choices: Choice[] } {
+  if (scene === 'shop_tea') {
+    return {
+      title: '吧台上的甜香',
+      text: `${owner}把${dish}转到你面前，杯壁凝着细细的水珠。「封口我按过了。备注写着：${note}。你看还要不要再确认一遍？」`,
+      choices: [
+        { label: '再确认一次少冰和封口', result: `${owner}笑着把吸管别好。「这样路上不容易洒。给你，趁冰还在。」`, warmth: 1, note: '核对了饮品封口' },
+        { label: '帮着把袋子提手重新挽紧', result: `袋子稳了。${owner}点点头：「谢啦，下一杯马上好。」你把这一小份甜小心放进餐箱。`, warmth: 1, note: '把饮品袋子挽紧了' },
+        { label: '问问今天哪一款最受欢迎', result: `${owner}说，熟客还是点那一杯。她把袋子递过来：「这句话你也可以告诉客人。」`, warmth: 2, note: '和店员聊了两句熟客口味' },
+      ],
+    };
+  }
+  if (scene === 'shop_bbq') {
+    return {
+      title: '炭火还旺着',
+      text: `${owner}掀开保温柜，孜然香一下子涌出来。「${dish}刚刷完最后一遍酱。备注我看着呢：${note}。要不要我再给你加一张油纸？」`,
+      choices: [
+        { label: '请再垫一张油纸，免得漏油', result: `${owner}麻利地垫好油纸，把袋子口拧紧。「夜市的单，最怕漏。」`, warmth: 2, note: '请老板给烧烤多垫了油纸' },
+        { label: '核对串数和小票', result: `小票和袋子对上了。${owner}把还烫手的${dish}递过来：「趁热，别让炭火气散了。」`, warmth: 1, note: '核对了烧烤小票' },
+        { label: '夸一句今天火候刚好', result: `${owner}咧嘴一笑：「那必须的。拿好，路上别晃。」`, warmth: 1, note: '夸了烧烤的火候' },
+      ],
+    };
+  }
+  if (scene === 'shop_bakery') {
+    return {
+      title: '烘焙店的灯',
+      text: `${owner}把纸袋折好，可颂的香气还停在台面上。「${dish}刚装盒。备注是：${note}。你看酱汁要不要再隔一层？」`,
+      choices: [
+        { label: '请把酱汁单独放好', result: `${owner}把酱料盒卡进隔层。「这样沙拉不会蔫。给你。」`, warmth: 2, note: '请店主把酱汁单独放好' },
+        { label: '确认餐盒没有压到', result: `你看了一眼，盒子平整。${owner}把贴纸按平：「可以走了，慢一点骑。」`, warmth: 1, note: '确认了餐盒没有压坏' },
+        { label: '问问今天的汤还烫不烫', result: `${owner}摸了摸杯壁：「还烫，记得提醒客人。」她把袋子轻轻放进你手里。`, warmth: 1, note: '问了简餐的温度' },
+      ],
+    };
+  }
+  if (scene === 'shop_mart') {
+    return {
+      title: '取货架前',
+      text: `${owner}从冷柜旁转过身，把已经拣好的袋子放到台上。「${dish}齐了。小票和备注我都对过：${note}。还缺什么跟我说。」`,
+      choices: [
+        { label: '再对一遍货品和数量', result: `${owner}一项项点过：「齐了。冰袋我也塞进去了。」`, warmth: 1, note: '核对了便利店货品' },
+        { label: '请加一个冰袋，路上更稳', result: `${owner}从冰柜里摸出冰袋塞进袋底。「热的归热的，冰的归冰的。」`, warmth: 2, note: '请店主加了一个冰袋' },
+        { label: '道谢，问一句今天忙不忙', result: `${owner}擦了擦手：「忙，但你们站的单我都记得。拿好。」`, warmth: 1, note: '和便利店店主聊了两句' },
+      ],
+    };
+  }
+  return {
+    title: '灶上的烟火',
+    text: `${owner}揭开盖子，热气扑到脸上。「${dish}刚好出锅。你这单备注我看见了：${note}。汤要不要再捆一层？」`,
+    choices: [
+      { label: '请老板把汤再捆一层袋子', result: `${owner}应了一声，多套一只袋。「汤要趁热，也要稳。拿好。」`, warmth: 2, note: '给热汤多捆了一层' },
+      { label: '核对小票和菜名', result: `小票上的字被热气熏得微微发皱。菜名对上了，${owner}才把袋子递过来。`, warmth: 1, note: '核对了出餐小票' },
+      { label: '夸一句今天的火候', result: `${owner}摆摆手，眼里却有笑。「趁热送，别让人家等。」`, warmth: 1, note: '夸了今天的火候' },
+    ],
   };
 }
 
 function shopBeat(s: JourneyState): Beat {
   const m = MERCHANT[s.current!.merchantId];
-  const tea = shopScene(m.id) === 'shop_tea';
+  const scene = shopSceneOf(m.id);
+  const talk = shopTalk(scene, m.owner.name, s.current!.dish, bareNote(s.current!.note));
+  const photo = ownerPhotoOf(m.id);
   return {
     stage: 'shop',
-    scene: shopScene(m.id),
-    speakerId: m.owner.id,
+    scene,
+    speakerId: photo,
     speakerName: m.owner.name,
-    speakerRole: `${m.name} · ${m.owner.role}`,
-    title: tea ? '店里的甜香' : '灶上的烟火',
-    text: tea
-      ? `${m.owner.name} 把 ${s.current!.dish} 推到台面上。杯子外壁凝着细细的水珠。顾客备注写着：${s.current!.note}`
-      : `${m.owner.name} 揭开盖子，热气扑到脸上。${s.current!.dish} 刚好出锅。你想起备注：${s.current!.note}`,
-    choices: tea
-      ? [
-        { label: '再确认一次少冰和封口', result: '店员笑着把吸管别好。「这样路上不容易洒。」', warmth: 1, note: '核对了饮品封口' },
-        { label: '帮着把袋子提手重新挽紧', result: '袋子稳了。你道了谢，把这一小份甜小心放进餐箱。', warmth: 1, note: '把饮品袋子挽紧了' },
-        { label: '问问今天哪一款最受欢迎', result: `${m.owner.name} 说，熟客还是点那一杯。你把这句话记下了。`, warmth: 2, note: '和店员聊了两句熟客口味' },
-      ]
-      : [
-        { label: '请老板把汤再捆一层袋子', result: '老板应了一声，多套一只袋。「汤要趁热，也要稳。」', warmth: 2, note: '给热汤多捆了一层' },
-        { label: '核对小票和菜名', result: '小票上的字被热气熏得微微发皱。菜名对上了，你才放心。', warmth: 1, note: '核对了出餐小票' },
-        { label: '夸一句今天的火候', result: `${m.owner.name} 摆摆手，眼里却有笑。「趁热送，别让人家等。」`, warmth: 1, note: '夸了今天的火候' },
-      ],
+    speakerRole: ownerRoleLabel(m.id),
+    title: talk.title,
+    text: talk.text,
+    choices: talk.choices,
+    leftId: riderOf(s).photoId,
+    rightId: photo,
   };
 }
 
@@ -300,34 +430,203 @@ function communityBeat(s: JourneyState): Beat {
         { label: '等电梯，顺便整理一下餐袋', result: '电梯镜面里，你看见自己把袋子又扶正了一次。', warmth: 1, note: '等电梯时整理了餐袋' },
         { label: '走消防通道，给电梯让给老人', result: '楼道灯一盏盏亮。你出了汗，餐还是热的。', warmth: 2, note: '把电梯让给了老人' },
       ],
+    ...riderBeatBase(s),
+  };
+}
+
+function customerTalk(s: JourneyState): { title: string; text: string; choices: Choice[] } {
+  const o = s.current!;
+  const scene = customerSceneOf(o.buildingId);
+  const place = `${BUILDING[o.buildingId].name} ${o.room}`;
+  const regular = o.regularId ? REGULAR[o.regularId] : null;
+  if (regular) {
+    return {
+      title: '慢慢熟起来的人',
+      text: `你到了 ${place}。门里透出暖光。${regular.name}看见你，像看见一位慢慢熟起来的人。「又是你们站啊。${o.dish}还热着吧？」`,
+      choices: [
+        { label: '把餐稳稳递过去，问一句今天还好吗', result: `${regular.name}接过袋子，笑着说还好。临关门前又补了一句：「路上慢点。」`, warmth: 3, note: `和常客${regular.name}说了两句话` },
+        { label: '按备注把餐交到对方手里', result: `你按「${o.note}」做了。${regular.name}点点头，像把这份小心收下了。`, warmth: 2, note: '按备注把餐交给了常客' },
+      ],
+    };
+  }
+  if (scene === 'customer_office') {
+    return {
+      title: '工位旁的交接',
+      text: `你到了 ${place}。${o.customer}从屏幕前抬起头：「来了？我还在改一版东西。${o.dish}放这边就好，谢谢你跑一趟。」`,
+      choices: [
+        { label: '把餐放到对方手边，提醒趁热', result: `${o.customer}把电脑往旁边挪了挪：「正好饿了。你们站挺准时。」`, warmth: 2, note: '在工位旁把热饭交到客户手里' },
+        { label: '按备注放在前台，再发消息', result: `你按「${o.note}」放好，拍了张照。对方回：「收到，马上过来。」`, warmth: 2, note: '按备注在前台完成了交接' },
+        { label: '多问一句要不要帮忙拆开餐袋', result: `${o.customer}愣了一下：「不用啦，你也早点去下一单。」`, warmth: 3, note: '多问了一句要不要帮忙' },
+      ],
+    };
+  }
+  if (scene === 'customer_dorm') {
+    return {
+      title: '宿舍楼门口',
+      text: `你到了 ${place}。${o.customer}小跑着过来，书包还挎在肩上：「不好意思让你等！${o.dish}是我的，对吧？」`,
+      choices: [
+        { label: '核对名字，把餐递过去', result: `${o.customer}接过袋子，眼睛亮了一下：「还热着，晚上有救了。」`, warmth: 2, note: '在宿舍楼门口把餐交给了学生' },
+        { label: '按备注把吸管和餐巾一起给齐', result: `你按「${o.note}」检查了一遍。${o.customer}连声道谢，说下次还点你们站。`, warmth: 2, note: '按备注把学生的餐交齐了' },
+        { label: '提醒一句汤别洒，慢慢走', result: `${o.customer}把袋子抱稳：「好，我慢慢走。」`, warmth: 3, note: '提醒学生把汤端稳' },
+      ],
+    };
+  }
+  if (scene === 'customer_villa') {
+    return {
+      title: '入户玄关',
+      text: `你到了 ${place}。木门打开，玄关的灯是暖的。${o.customer}换了拖鞋站在门口：「辛苦了。${o.dish}请递给我就好。」`,
+      choices: [
+        { label: '在玄关把餐稳稳递过去', result: `${o.customer}接过袋子，轻声道谢。门关上之前，她又说了句路上小心。`, warmth: 2, note: '在洋房玄关完成了交接' },
+        { label: '按备注把餐放在鞋柜旁', result: `你按「${o.note}」放好。门里应了一声，像把这份小心收下了。`, warmth: 2, note: '按备注把餐放在了玄关' },
+        { label: '多问一句要不要帮忙放到餐桌上', result: `${o.customer}笑了：「不用啦，你也早点歇。」`, warmth: 3, note: '多问了一句要不要帮忙' },
+      ],
+    };
+  }
+  if (o.customerPhotoId === 'customer_elder') {
+    return {
+      title: '门开了一条缝',
+      text: `你到了 ${place}。${o.customer}扶着门框慢慢探出头：「后生仔，是我的饭到了吧？${o.dish}还热不热？」`,
+      choices: [
+        { label: '把餐递到对方手里，提醒慢点拿', result: `${o.customer}接稳了，笑出眼角纹：「热乎的，正好。」`, warmth: 3, note: '把热饭交到了老人家手里' },
+        { label: '按备注把餐放好，再大声说一句', result: `你按「${o.note}」做了。${o.customer}应得很清楚：「听见了，谢谢你。」`, warmth: 2, note: '按备注完成了和老人家的交接' },
+        { label: '多问一句要不要帮忙放到桌上', result: `${o.customer}摆摆手：「不用不用，你也早点吃饭。」`, warmth: 3, note: '多问了老人家要不要帮忙' },
+      ],
+    };
+  }
+  return {
+    title: '家门口',
+    text: `你到了 ${place}。屋里有灯光，也有饭点前的安静。${o.customer}打开门：「来了？${o.dish}我等一会儿了。」备注还写着：${bareNote(o.note)}`,
+    choices: [
+      { label: '轻声打招呼，把餐稳稳递过去', result: `${o.customer}接过还热着的袋子，说了声谢谢。这一声很轻，却刚好够暖。`, warmth: 2, note: '把热饭交到了对方手里' },
+      { label: '按备注把餐放好，再轻声说一句', result: `你按「${o.note}」做了。门里应了一声，像把这份小心收下了。`, warmth: 2, note: '按备注完成了交接' },
+      { label: '多问一句：还需要帮忙放到桌上吗', result: `${o.customer}愣了一下，笑了。「不用啦，你也早点歇。」有时一句多余的关心，刚刚好。`, warmth: 3, note: '多问了一句要不要帮忙' },
+    ],
   };
 }
 
 function homeBeat(s: JourneyState): Beat {
   const o = s.current!;
-  const regular = o.regularId ? REGULAR[o.regularId] : null;
+  const talk = customerTalk(s);
   return {
     stage: 'home',
-    scene: 'customer_home',
-    speakerId: regular?.id ?? 'customer',
-    speakerName: regular?.name ?? o.customer,
-    speakerRole: regular?.role ?? '门后的人',
-    title: '门开了一条缝',
-    text: regular
-      ? `你到了 ${BUILDING[o.buildingId].name} ${o.room}。门里透出暖光。${regular.name} 看见你，像看见一位慢慢熟起来的人。`
-      : `你到了 ${BUILDING[o.buildingId].name} ${o.room}。屋里有灯光，也有饭点前的安静。你把 ${o.dish} 提稳，准备敲门。`,
-    choices: [
-      { label: '轻按门铃，把餐稳稳递过去', result: '门开了。对方接过还热着的袋子，说了声谢谢。这一声很轻，却刚好够暖。', warmth: 2, note: '把热饭交到了对方手里' },
-      { label: '按备注把餐放好，再轻声说一句', result: `你按「${o.note}」做了。门里应了一声，像把这份小心收下了。`, warmth: 2, note: '按备注完成了交接' },
-      { label: '多问一句：还需要帮忙放到桌上吗', result: '对方愣了一下，笑了。「不用啦，你也早点歇。」有时一句多余的关心，刚刚好。', warmth: 3, note: '多问了一句要不要帮忙' },
-    ],
+    scene: customerSceneOf(o.buildingId),
+    speakerId: o.customerPhotoId,
+    speakerName: o.customer,
+    speakerRole: customerRoleLabel(o.customer, o.buildingId),
+    title: talk.title,
+    text: talk.text,
+    choices: talk.choices,
+    leftId: riderOf(s).photoId,
+    rightId: o.customerPhotoId,
   };
 }
 
+function eventMatches(s: JourneyState, ev: JourneyEvent, stage: JourneyEventStage): boolean {
+  if (ev.stage !== stage) return false;
+  if (s.usedEvents.includes(ev.id)) return false;
+  const o = s.current;
+  if (!o) return false;
+  if (ev.shopScenes && !ev.shopScenes.includes(shopSceneOf(o.merchantId))) return false;
+  if (ev.customerScenes && !ev.customerScenes.includes(customerSceneOf(o.buildingId))) return false;
+  if (ev.periods && (s.period === 'noon' || s.period === 'evening') && !ev.periods.includes(s.period)) return false;
+  return true;
+}
+
+export function pickJourneyEvent(s: JourneyState, stage: JourneyEventStage): JourneyEvent | null {
+  const pool = JOURNEY_EVENTS.filter((ev) => eventMatches(s, ev, stage));
+  if (!pool.length) return null;
+  const homeScene = s.current ? customerSceneOf(s.current.buildingId) : null;
+  if (stage === 'home' && (homeScene === 'customer_home' || homeScene === 'customer_villa') && s.delivered < 4 && !s.usedEvents.includes('shower')) {
+    const shower = pool.find((ev) => ev.id === 'shower');
+    if (shower) return shower;
+  }
+  if (rand(s) > 0.74) return null;
+  const ranked = [...pool].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+  const top = ranked[0];
+  if ((top.priority ?? 0) >= 70 && rand(s) < 0.7) return top;
+  return pick(s, pool);
+}
+
+function eventBeat(s: JourneyState, ev: JourneyEvent): Beat {
+  const o = s.current!;
+  const m = MERCHANT[o.merchantId];
+  const r = riderOf(s);
+  const speakerIsOwner = ev.speaker === 'merchant';
+  const speakerIsCustomer = ev.speaker === 'customer';
+  const speakerId = speakerIsOwner ? ownerPhotoOf(m.id) : speakerIsCustomer ? o.customerPhotoId : r.photoId;
+  const speakerName = speakerIsOwner ? m.owner.name : speakerIsCustomer ? o.customer : r.name;
+  const speakerRole = speakerIsOwner ? ownerRoleLabel(m.id) : speakerIsCustomer ? customerRoleLabel(o.customer, o.buildingId) : r.role;
+  const scene: SceneId = ev.stage === 'shop'
+    ? shopSceneOf(m.id)
+    : ev.stage === 'home'
+      ? customerSceneOf(o.buildingId)
+      : ev.stage === 'community'
+        ? communityScene(o.buildingId)
+        : streetScene(s.period);
+  const rightId = ev.stage === 'shop' ? ownerPhotoOf(m.id) : ev.stage === 'home' ? o.customerPhotoId : null;
+  return {
+    stage: ev.stage,
+    scene,
+    speakerId,
+    speakerName,
+    speakerRole,
+    title: ev.title,
+    text: fill(s, ev.text),
+    choices: ev.choices.map((c) => ({ ...c, result: fill(s, c.result), note: c.note ? fill(s, c.note) : c.note })),
+    leftId: r.photoId,
+    rightId,
+    eventTag: ev.tag,
+    eventId: ev.id,
+  };
+}
+
+function maybeEventBeat(s: JourneyState, stage: JourneyEventStage): Beat | null {
+  const ev = pickJourneyEvent(s, stage);
+  if (!ev) return null;
+  s.usedEvents.push(ev.id);
+  return eventBeat(s, ev);
+}
+
+function enterStreet(s: JourneyState) {
+  s.stage = 'street';
+  const beats = [streetBeat(s)];
+  const extra = maybeEventBeat(s, 'street');
+  if (extra) beats.push(extra);
+  setBeats(s, beats);
+}
+
+function enterShop(s: JourneyState) {
+  s.stage = 'shop';
+  const beats = [shopBeat(s)];
+  const extra = maybeEventBeat(s, 'shop');
+  if (extra) beats.push(extra);
+  setBeats(s, beats);
+  const name = MERCHANT[s.current!.merchantId].name;
+  if (!s.shops.includes(name)) s.shops.push(name);
+}
+
+function enterCommunity(s: JourneyState) {
+  s.stage = 'community';
+  const beats = [communityBeat(s)];
+  const extra = maybeEventBeat(s, 'community');
+  if (extra) beats.push(extra);
+  setBeats(s, beats);
+}
+
+function enterHome(s: JourneyState) {
+  s.stage = 'home';
+  const extra = maybeEventBeat(s, 'home');
+  setBeats(s, extra ? [extra] : [homeBeat(s)]);
+}
+
 function nextAfterChoice(s: JourneyState): JourneyState {
-  if (s.stage === 'street') { s.stage = 'shop'; s.beat = shopBeat(s); if (!s.shops.includes(MERCHANT[s.current!.merchantId].name)) s.shops.push(MERCHANT[s.current!.merchantId].name); return s; }
-  if (s.stage === 'shop') { s.stage = 'community'; s.beat = communityBeat(s); return s; }
-  if (s.stage === 'community') { s.stage = 'home'; s.beat = homeBeat(s); return s; }
+  if (s.beatQueue.length) {
+    s.beat = s.beatQueue.shift() ?? null;
+    return s;
+  }
+  if (s.stage === 'street') { enterShop(s); return s; }
+  if (s.stage === 'shop') { enterCommunity(s); return s; }
+  if (s.stage === 'community') { enterHome(s); return s; }
   if (s.stage === 'home') return finishDelivery(s);
   return s;
 }
@@ -339,6 +638,7 @@ function finishDelivery(s: JourneyState): JourneyState {
   if (!s.homes.includes(BUILDING[o.buildingId].name)) s.homes.push(BUILDING[o.buildingId].name);
   s.current = null;
   s.stage = 'station';
+  s.beatQueue = [];
   if (s.orders.length === 0 && s.period === 'noon') {
     s.period = 'evening';
     s.orders = rollOrders(s, 'evening');
@@ -388,6 +688,7 @@ export function closeDay(s: JourneyState): JourneyState {
   n.stage = 'journal';
   n.period = 'night';
   n.beat = null;
+  n.beatQueue = [];
   n.pendingResult = null;
   n.journal.push(...n.today);
   return n;
@@ -406,6 +707,8 @@ export function nextJourneyDay(s: JourneyState): JourneyState {
   n.orders = [];
   n.current = null;
   n.stage = 'station';
+  n.beatQueue = [];
+  n.usedEvents = [];
   unlockRiders(n);
   n.beat = stationBeat(n);
   return n;
@@ -422,6 +725,8 @@ export function deserializeJourney(json: string): JourneyState | null {
     s.streets ??= [];
     s.shops ??= [];
     s.homes ??= [];
+    s.usedEvents ??= [];
+    s.beatQueue ??= [];
     return s;
   } catch { return null; }
 }
@@ -435,3 +740,13 @@ export function todayOrders(s: JourneyState): number {
 export function stageIndex(stage: Stage): number {
   return ({ station: 0, street: 1, shop: 2, community: 3, home: 4, journal: 5, ending: 5 } as const)[stage];
 }
+
+export function orderShopScene(order: JourneyOrder): ShopSceneId {
+  return shopSceneOf(order.merchantId);
+}
+
+export function orderCustomerScene(order: JourneyOrder): CustomerSceneId {
+  return customerSceneOf(order.buildingId);
+}
+
+export { DISTRICT, JOURNEY_EVENT };
