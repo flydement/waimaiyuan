@@ -1,1 +1,1 @@
-{ "name": "外卖员 · 像素模拟经营", "short_name": "外卖员", "start_url": "./", "display": "standalone", "background_color": "#221C30", "theme_color": "#2B2438", "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml" }] }
+{ "name": "外卖员 · 临江市配送手账", "short_name": "外卖员", "start_url": "./", "display": "standalone", "background_color": "#1C1612", "theme_color": "#2F241C", "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml" }] }

@@ -2,8 +2,8 @@ import { useState } from 'react';
 import type { GameState } from '../engine/types';
 import { RENT, SEASON_DAYS, WEATHER, WEEKDAYS } from '../engine/data';
 import { ENDING, portraitOf } from '../engine/game';
-import { PLAYER_LOOKS } from '../engine/characters';
 import { Portrait } from '../render/Portrait';
+import { PhotoPortrait } from '../render/PhotoPortrait';
 
 const TIPS = [
   '点订单，再点推荐骑手就能派出。想自己挑人，先点骑手再点订单。',
@@ -26,11 +26,11 @@ export function Title({ hasSave, onNew, onContinue }: { hasSave: boolean; onNew:
     <div className="title-card hand">
       <div className="kicker">临江市 · 老街配送站</div>
       <h1><span>外卖员</span></h1>
-      <div className="sub">像素城市里的三周经营。派单、招人、把热饭送到门口。</div>
+      <div className="sub">临江市的七日慢行。半写实的街巷里，把一单热饭完整送到门口。</div>
       <div className="looks">
         {(['a', 'b'] as const).map((k) => (
           <button key={k} className={`look ${look === k ? 'sel' : ''}`} onClick={() => setLook(k)} aria-pressed={look === k} aria-label={k === 'a' ? '短发形象' : '马尾形象'}>
-            <Portrait spec={PLAYER_LOOKS[k]} emotion={look === k ? 'happy' : 'neutral'} size={118} seed={k === 'a' ? 3 : 5} />
+            <PhotoPortrait id={k === 'a' ? 'player_a' : 'player_b'} name={k === 'a' ? '短发骑手' : '马尾骑手'} size={118} />
             <span>{k === 'a' ? '短发' : '马尾'}</span>
           </button>
         ))}
@@ -40,7 +40,7 @@ export function Title({ hasSave, onNew, onContinue }: { hasSave: boolean; onNew:
         <button className="px-btn big" onClick={() => onNew(name, look)}>接手配送站</button>
         {hasSave && <button className="px-btn big ghost" onClick={onContinue}>继续上次</button>}
       </div>
-      <div className="credit">三周，三次房租。点订单就能派出，节奏比以前更轻快。</div>
+      <div className="credit">不赶倒计时。看街景、进店里、穿过小区，把热饭交到对方手里。</div>
     </div>
   );
 }

@@ -1,11 +1,11 @@
-# 外卖员 · 像素模拟经营
+# 外卖员 · 临江市配送手账
 
-你接手了临江市老街的一个小配送站。三周，三次房租。派单、招骑手、买装备、开片区，把每一份饭热乎乎送到门口。
+你接手了临江市老街的一个小配送站。这里不催倒计时，也不拿房租压着人。每天从站点出发，挑一单，骑过街巷，走进店里，穿过小区，把热饭送到门口。
 
-- 像素城市：480×272 逻辑分辨率，5 个片区、25 栋楼、20 家店，正午 / 黄昏 / 夜晚 / 雨天四种光。
-- 手绘卡片：骑手、顾客、老板、12 位常客都有手绘立绘，表情随选择变化。
-- 经营：点订单即可派给推荐骑手，也可先点骑手再点订单；每单提成、车与箱子、站点升级、开片区、招人与留人。自动派单开局就能开关。
-- 内容：60+ 张事件卡，12 位常客各 3 段小传，8 种结局。
+- 默认玩法是五段沉浸配送：站点接单 → 街道骑行 → 到店取餐 → 穿过小区 → 家门口送达。
+- 画面走精致半写实国漫插画风。立绘和场景放在 `public/assets/`，路径通过 `import.meta.env.BASE_URL` 拼接，方便 GitHub Pages。
+- 收工后写「今日配送手账」，回顾走过的街、进过的店和遇到的人。
+- 旧的像素派单规则仍留在 `src/engine/game.ts`，测试和赛季模拟继续覆盖它们。
 
 在线玩：https://flydement.github.io/waimaiyuan/
 
@@ -14,14 +14,14 @@
 ```sh
 npm install
 npm run dev        # http://127.0.0.1:5173
-npm test           # 规则、内容校验、赛季模拟
+npm test           # 沉浸流程、旧规则、内容校验、赛季模拟
 npm run build
-npx vite-node scripts/sim.ts -- 10 careful   # 机器人跑 10 个赛季看平衡（grow / careful / idle）
 ```
 
 ## 结构
 
-- `src/engine/` 纯规则：地图与寻路、订单、骑手、事件、经营、存档。
-- `src/engine/content/` 事件卡、常客小传、系统剧情。
-- `src/render/pixel.ts` 像素城市；`src/render/Portrait.tsx` 手绘立绘（SVG + 抖动滤镜）。
-- `src/ui/` 界面。
+- `src/engine/journey.ts` 沉浸配送流程。
+- `src/engine/game.ts` 旧的派单经营规则。
+- `src/render/PhotoPortrait.tsx` 角色立绘；没有专属图时用暖色卡片降级。
+- `public/assets/portraits/` 与 `public/assets/scenes/` 角色和场景图。
+- `src/ui/Journey.tsx` 默认界面。
