@@ -3,12 +3,12 @@ import { journeyBuilding, journeyMerchant, ownerPhotoOf } from '../engine/cast';
 import { ALBUM_PEOPLE, albumPersonOf } from '../engine/album';
 import {
   JOURNEY_DAYS, JOURNEY_SAVE, acceptOrder, buyUpgrade, canBuyUpgrade, choose, closeDay, communityScene, continueBeat,
-  currentWeather, deserializeJourney, goalStatus, nextJourneyDay, openStation, orderCustomerScene, orderIsHotFood, orderShopScene,
+  currentWeather, deserializeJourney, goalStatus, nextJourneyDay, openStation, orderCustomerScene, orderDistance, orderIsHotFood, orderPay, orderShopScene, orderWishMet,
   riderMaxStamina, riderOf, riderRuns, riderSkill, riderTired, selectRider, serializeJourney, stageIndex, streetScene,
   todayOrders, weatherLabel, weekday,
-  type Choice, type JourneyState,
+  type Choice, type JourneyOrder, type JourneyState,
 } from '../engine/journey';
-import { GOAL, RIDER_SKILL, UPGRADES, qualityLabel } from '../engine/progress';
+import { DISTANCE, GOAL, RIDER_SKILL, UPGRADES, WISH, qualityLabel } from '../engine/progress';
 import { portraitUrl, preloadImages, sceneUrl } from '../assets';
 import { PhotoPortrait } from '../render/PhotoPortrait';
 import { sfx } from './audio';
@@ -82,7 +82,7 @@ export function Journey({ initial, onExit }: { initial: JourneyState; onExit: ()
             <li key={id} className={s.stage === id ? 'on' : currentStage > i ? 'done' : ''} aria-current={s.stage === id ? 'step' : undefined}>{label}</li>
           ))}
         </ol>
-        <div className="journey-meta">暖意 {s.warmth} · 攒下 ¥{s.money} · 今日送达 {todayOrders(s)} 单</div>
+        <div className="journey-meta">暖意 {s.warmth} · 攒下 ¥{s.money} · 今日送达 {todayOrders(s)} 单{s.streak >= 2 ? ` · 连续 ${s.streak} 个五星` : ''}</div>
         <button className="album-btn" onClick={() => { sfx('click'); setAlbumOpen(true); }}>烟火图鉴 {s.album.length}/{ALBUM_PEOPLE.length}</button>
       </header>
 
@@ -93,6 +93,7 @@ export function Journey({ initial, onExit }: { initial: JourneyState; onExit: ()
           <em>{journeyBuilding(s.current.buildingId).name} {s.current.room} · {s.current.customer}</em>
           <small>{s.current.note}</small>
           <QualityMeter quality={s.current.quality} care={s.current.care} spilled={!!s.current.spilled} hot={orderIsHotFood(s.current)} special={s.current.kind === 'special'} />
+          <WishStatus order={s.current} />
         </aside>
       )}
 
@@ -214,7 +215,8 @@ function Station({ s, onRider, onAccept, onStart, onClose, onShop }: {
                   <span>{o.dish}</span>
                   <em>{journeyBuilding(o.buildingId).name} {o.room} · {o.customer}</em>
                   <small>{o.note}</small>
-                  <span className="order-pay">配送费 ¥{o.kind === 'special' ? 12 : 6}{o.regularId ? ' · 熟客' : ''}</span>
+                  {o.wish && <span className={`wish-tag ${o.wish}`}>{WISH[o.wish].name}：{WISH[o.wish].desc}</span>}
+                  <span className="order-pay">配送费 ¥{orderPay(o)} · {DISTANCE[orderDistance(o)].name}{o.regularId ? ` · 熟客，第 ${Math.min(3, (s.regularVisits[o.regularId] ?? 0) + 1)}/3 段故事` : ''}</span>
                 </button>
               ))}
             </div>
@@ -298,6 +300,7 @@ function Journal({ s, onNext, onAlbum }: { s: JourneyState; onNext: () => void; 
         <span>今日收入 <b>¥{s.todayStats.income}</b></span>
         <span>平均评价 <b>{s.todayStats.stars.length ? (s.todayStats.stars.reduce((a, b) => a + b, 0) / s.todayStats.stars.length).toFixed(1) : '-'} 星</b></span>
         <span>今日暖意 <b>{s.todayStats.warmth}</b></span>
+        <span>达成心意 <b>{s.todayStats.wishes}/{s.todayStats.stars.length}</b></span>
         {s.goal && <span>小目标 <b>{s.goal.done ? '完成' : '没完成'}</b></span>}
       </div>
       <div className="journal-actions">
@@ -360,7 +363,7 @@ function Ending({ s, onAgain }: { s: JourneyState; onAgain: () => void }) {
       <div className="kicker">七日之后</div>
       <h2>{s.ending}</h2>
       {s.endingText && <p>{s.endingText}</p>}
-      <p>七天里，你送出 {s.delivered} 份热饭，平均 {s.stars.length ? (s.stars.reduce((a, b) => a + b, 0) / s.stars.length).toFixed(1) : '-'} 星，攒下 ¥{s.money}，完成 {s.goalsDone} 个小目标，认识了 {s.met.length} 位熟客。</p>
+      <p>七天里，你送出 {s.delivered} 份热饭，平均 {s.stars.length ? (s.stars.reduce((a, b) => a + b, 0) / s.stars.length).toFixed(1) : '-'} 星，攒下 ¥{s.money}，达成 {s.wishes} 位顾客的心意，最多连着拿了 {s.bestStreak} 个五星，完成 {s.goalsDone} 个小目标，认识了 {s.met.length} 位熟客。</p>
       <button className="warm-btn" onClick={onAgain}>再从清晨出发</button>
     </div>
   );
@@ -377,6 +380,16 @@ function QualityMeter({ quality, care, spilled, hot, special }: { quality: numbe
       <span>用心 {care > 0 ? '●'.repeat(Math.min(care, 5)) : '–'}</span>
     </div>
   );
+}
+
+function WishStatus({ order }: { order: JourneyOrder }) {
+  if (!order.wish) return null;
+  const w = WISH[order.wish];
+  const met = orderWishMet(order);
+  const now = order.wish === 'fast' ? `现在 ${Math.round(order.quality)}`
+    : order.wish === 'steady' ? (order.spilled ? '已经洒了' : `用心 ${order.care}/2`)
+      : `暖意 ${Math.min(order.warmth, 10)}/10`;
+  return <span className={`wish-status ${met ? 'met' : ''}`}>心意「{w.name}」{w.desc} · {now}{met ? ' ✓' : ''}</span>;
 }
 
 function ChoiceHints({ c }: { c: Choice }) {

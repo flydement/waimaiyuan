@@ -12,8 +12,8 @@ import { unlockAlbum, type AlbumUnlock } from './album';
 import { MERCHANT_TALK } from './content/merchantTalks';
 import { REGULAR_ARC, REGULARS_WITHOUT_ARC } from './content/regularArcs';
 import {
-  GOAL, GOALS, UPGRADE, goalProgress, maxStamina, pickEnding, qualityLossPerMinute, riderSkillOf, starText, starsFor,
-  type DailyGoal, type GoalProgress, type Rating, type RiderSkill, type UpgradeId,
+  DISTANCE, GOAL, GOALS, UPGRADE, WISH, WISH_TIP, WISH_WARMTH, goalProgress, nextStreak, streakTip, wishMet, maxStamina, pickEnding, qualityLossPerMinute, riderSkillOf, starText, starsFor,
+  type DailyGoal, type Distance, type WishId, type GoalProgress, type Rating, type RiderSkill, type UpgradeId,
 } from './progress';
 
 export const JOURNEY_VERSION = 5;
@@ -53,6 +53,10 @@ export interface JourneyOrder {
   /** 这一单攒下的用心程度。 */
   care: number;
   spilled?: boolean;
+  /** 顾客这一单的小期待。旧存档里的订单没有。 */
+  wish?: WishId;
+  /** 这一单攒下的暖意。 */
+  warmth: number;
 }
 
 export interface Choice {
@@ -116,6 +120,8 @@ export interface JourneyState {
   shops: string[];
   homes: string[];
   usedEvents: string[];
+  /** 这一周遇到过的事件，优先安排没见过的。 */
+  seenEvents: string[];
   ending: string | null;
   weatherNoon: WeatherKind;
   weatherEvening: WeatherKind;
@@ -134,6 +140,11 @@ export interface JourneyState {
   merchantVisits: Record<string, number>;
   todayStats: TodayStats;
   lastRating: Rating | null;
+  /** 连着拿了几个五星。 */
+  streak: number;
+  bestStreak: number;
+  /** 一共达成了几位顾客的心意。 */
+  wishes: number;
   endingText: string | null;
 }
 
@@ -146,10 +157,13 @@ export interface TodayStats {
   rainDeliveries: number;
   districts: string[];
   warmth: number;
+  wishes: number;
+  /** 今天已经送过的熟客，同一天不再重复来单。 */
+  regularIds: string[];
 }
 
 function emptyToday(): TodayStats {
-  return { income: 0, stars: [], specials: 0, regulars: 0, spills: 0, rainDeliveries: 0, districts: [], warmth: 0 };
+  return { income: 0, stars: [], specials: 0, regulars: 0, spills: 0, rainDeliveries: 0, districts: [], warmth: 0, wishes: 0, regularIds: [] };
 }
 
 const HOME_NAMES = {
@@ -205,11 +219,12 @@ export function newJourney(seed: number, playerName: string, look: 'a' | 'b'): J
     ],
     riderId: 'me', orders: [], current: null, beat: null, beatQueue: [], pendingResult: null,
     warmth: 0, delivered: 0, today: [], journal: [], met: ['laozhou'], streets: [], shops: [], homes: [],
-    usedEvents: [], ending: null,
+    usedEvents: [], seenEvents: [], ending: null,
     weatherNoon: 'clear', weatherEvening: 'rain',
     album: [], storyFlags: [],
     money: 0, stars: [], upgrades: [], goal: null, goalsDone: 0, runs: {},
     regularVisits: {}, merchantVisits: {}, todayStats: emptyToday(), lastRating: null, endingText: null,
+    streak: 0, bestStreak: 0, wishes: 0,
   };
   s.weatherNoon = rollWeather(s, 'noon');
   s.weatherEvening = 'rain';
@@ -220,7 +235,7 @@ export function newJourney(seed: number, playerName: string, look: 'a' | 'b'): J
 
 function rollGoal(s: JourneyState): DailyGoal {
   const rainy = s.weatherNoon === 'rain' || s.weatherEvening === 'rain';
-  const pool = GOALS.filter((g) => !g.needsRain || rainy);
+  const pool = GOALS.filter((g) => (!g.needsRain || rainy) && g.id !== s.goal?.id);
   return { id: pick(s, pool).id, done: false };
 }
 
@@ -257,6 +272,7 @@ function progressOf(s: JourneyState): GoalProgress {
     rainDeliveries: t.rainDeliveries,
     districts: t.districts.length,
     warmth: t.warmth,
+    wishes: t.wishes,
   };
 }
 
@@ -401,13 +417,14 @@ function pickCustomerName(s: JourneyState, buildingId: string, photo: CustomerPh
   return photo === 'customer_elder' ? pick(s, [...HOME_NAMES.elder]) : pick(s, [...HOME_NAMES.mom]);
 }
 
-function foodOrder(s: JourneyState, period: Period, shop: ShopSceneId, home: CustomerSceneId, idx: number): JourneyOrder {
+function foodOrder(s: JourneyState, period: Period, shop: ShopSceneId, home: CustomerSceneId, idx: number, taken: string[], invited?: string): JourneyOrder {
   const shops = merchantsForShop(shop);
   let m = pick(s, shops.length ? shops : merchantsForShop('shop_noodle'));
   const homes = buildingsForCustomer(home);
-  const b = pick(s, homes.length ? homes : Object.values(BUILDING));
+  const b = invited ? journeyBuilding(REGULAR[invited].building) : pick(s, homes.length ? homes : Object.values(BUILDING));
   const reg = Object.values(REGULAR).find((r) => r.building === b.id && !REGULARS_WITHOUT_ARC.includes(r.id) && REGULAR_ARC[r.id]);
-  const regularId = reg && rand(s) < 0.5 ? reg.id : undefined;
+  const regularId = invited ?? (reg && !taken.includes(reg.id) && !regularFinished(s, reg.id) && rand(s) < 0.5 ? reg.id : undefined);
+  if (regularId) taken.push(regularId);
   // 熟客点的是固定那一样，要从真卖这样东西的店里取，不能让轻食店做芋泥卷。
   if (regularId) {
     const seller = MERCHANTS.find((x) => x.dishes.includes(REGULAR[regularId].order));
@@ -416,7 +433,7 @@ function foodOrder(s: JourneyState, period: Period, shop: ShopSceneId, home: Cus
   const elderHint = !regularId && customerSceneOf(b.id) === 'customer_home' && rand(s) < 0.35;
   const arc = regularId ? REGULAR_ARC[regularId] : null;
   const photo = arc ? arc.photo : customerPhotoOf(b.id, undefined, elderHint);
-  return {
+  return withWish(s, {
     id: `d${s.day}-${period}-${idx}-${Math.floor(rand(s) * 999)}`,
     merchantId: m.id,
     buildingId: b.id,
@@ -431,7 +448,56 @@ function foodOrder(s: JourneyState, period: Period, shop: ShopSceneId, home: Cus
     tag: m.id === 'm_bento' ? '热饭外送' : FOOD_TAG[shopSceneOf(m.id)] ?? '热饭外送',
     quality: 100,
     care: 0,
-  };
+    warmth: 0,
+  });
+}
+
+/** 三段故事都讲完的熟客不再重复最后一段，把位置让给还没讲完的人。 */
+function regularFinished(s: JourneyState, id: string): boolean {
+  return (s.regularVisits[id] ?? 0) >= REGULAR_ARC[id].chapters.length;
+}
+
+/** 见过面的熟客会回头找这个站，故事讲得越多的越先来；今天的小目标是熟客时一定有一单。 */
+function invitedRegular(s: JourneyState, taken: string[]): string | undefined {
+  const open = Object.keys(REGULAR_ARC).filter((id) => !taken.includes(id) && !regularFinished(s, id));
+  const needed = s.goal?.id === 'regular' && !s.goal.done && !taken.length;
+  const known = open.filter((id) => s.regularVisits[id]);
+  if (known.length && (needed || rand(s) < 0.55)) {
+    const most = Math.max(...known.map((id) => s.regularVisits[id]));
+    return pick(s, known.filter((id) => s.regularVisits[id] === most));
+  }
+  return needed && open.length ? pick(s, open) : undefined;
+}
+
+/** 急件的心意跟着故事走，新加的故事没写时按「想要稳妥」。 */
+const STORY_WISH: Record<string, WishId> = {
+  flower: 'steady', privacy: 'steady', privacy_again: 'steady', proposal: 'steady', proposal_flower: 'steady', office_cake: 'steady', hospital: 'steady',
+  medicine: 'fast', charger: 'fast', pet: 'fast', umbrella: 'fast', bar: 'fast', bar_mart: 'fast', hospital_pharmacy: 'fast', spare_key: 'fast',
+  cake: 'warm', exam_night: 'warm',
+};
+
+/** 心意要跟备注对得上：写着「不着急」的不会催，写着「放门口就好」的不想聊天。 */
+function withWish(s: JourneyState, o: JourneyOrder): JourneyOrder {
+  let pool: WishId[] = ['fast', 'steady', 'warm'];
+  if (o.regularId) pool = ['warm'];
+  else if (o.storyId) pool = [STORY_WISH[o.storyId] ?? 'steady'];
+  else if (/不着急/.test(o.note)) pool = ['steady', 'warm'];
+  else if (/放门口|孩子刚睡|嗓子/.test(o.note)) pool = ['fast', 'steady'];
+  return { ...o, wish: pick(s, pool) };
+}
+
+export function orderDistance(o: JourneyOrder): Distance {
+  const n = new Set(['laojie', journeyMerchant(o.merchantId).district, journeyBuilding(o.buildingId).district]).size;
+  return n === 1 ? 'near' : n === 2 ? 'mid' : 'far';
+}
+
+export function orderPay(o: JourneyOrder): number {
+  return (o.kind === 'special' ? 12 : 6) + DISTANCE[orderDistance(o)].pay;
+}
+
+/** 这一单的心意现在算不算达成。 */
+export function orderWishMet(o: JourneyOrder): boolean {
+  return !!o.wish && wishMet(o.wish, { quality: o.quality, care: o.care, spilled: !!o.spilled, warmth: o.warmth });
 }
 
 const FOOD_TAG: Partial<Record<ShopSceneId, OrderTag>> = {
@@ -456,7 +522,7 @@ function specialOrder(s: JourneyState, period: Period, storyId: string, idx: num
   const b = pick(s, homes.length ? homes : [HOTEL]);
   const photo = story.customerPhoto ?? (story.id === 'cake' ? 'customer_elder' : customerPhotoOf(b.id, undefined, story.id === 'cake'));
   const names = story.customerNames.filter((n) => nameFitsPhoto(n, photo));
-  return {
+  return withWish(s, {
     id: `d${s.day}-${period}-s${idx}-${Math.floor(rand(s) * 999)}`,
     merchantId: story.merchantId,
     buildingId: b.id,
@@ -471,7 +537,8 @@ function specialOrder(s: JourneyState, period: Period, storyId: string, idx: num
     storyId: story.id,
     quality: 100,
     care: 0,
-  };
+    warmth: 0,
+  });
 }
 
 export function rollOrders(s: JourneyState, period: Period): JourneyOrder[] {
@@ -497,7 +564,16 @@ function rollFoodOrders(s: JourneyState, period: Period, foodCount: number, idxB
   if (homePicks.length && !homePicks.some((x) => x === 'customer_home' || x === 'customer_villa') && !specials.some((o) => ['customer_home', 'customer_villa'].includes(customerSceneOf(o.buildingId)))) {
     homePicks = [...homePicks.slice(0, Math.max(0, homePicks.length - 1)), rand(s) < 0.5 ? 'customer_home' : 'customer_villa'];
   }
-  return shopPicks.map((shop, i) => foodOrder(s, period, shop, homePicks[i] ?? 'customer_home', idxBase + i));
+  const taken = [...s.todayStats.regularIds, ...s.orders.flatMap((o) => o.regularId ?? [])];
+  const invited = invitedRegular(s, taken);
+  // 熟客占一张餐单的位置，尽量不挤掉这一班唯一的居家单。
+  let slot = -1;
+  if (invited && shopPicks.length) {
+    taken.push(invited);
+    const spare = homePicks.findIndex((x) => !isResidentialScene(x));
+    slot = spare >= 0 ? spare : 0;
+  }
+  return shopPicks.map((shop, i) => foodOrder(s, period, shop, homePicks[i] ?? 'customer_home', idxBase + i, taken, i === slot ? invited : undefined));
 }
 
 export function openStation(s: JourneyState, period: Period = s.period === 'morning' ? 'noon' : s.period): JourneyState {
@@ -507,8 +583,8 @@ export function openStation(s: JourneyState, period: Period = s.period === 'morn
   n.current = null;
   n.pendingResult = null;
   n.beatQueue = [];
-  if (n.period === 'noon') n.weatherNoon = n.day === 1 ? n.weatherNoon : rollWeather(n, 'noon');
-  if (n.period === 'evening') n.weatherEvening = n.day === 1 ? 'rain' : rollWeather(n, 'evening');
+  // 天气在清晨就定好了，开工不再重掷，预报说什么就是什么。
+  n.orders = [];
   n.orders = rollOrders(n, n.period);
   n.beat = stationBeat(n);
   return n;
@@ -538,6 +614,9 @@ export function acceptOrder(s: JourneyState, orderId: string): JourneyState {
   const tired = riderTired(n);
   n.runs[n.riderId] = riderRuns(n, n.riderId) + 1;
   if (riderSkill(n) === 'careful' && !tired) n.current.care += 1;
+  let extra = n.upgrades.includes('ebike') ? 0 : DISTANCE[orderDistance(order)].minutes;
+  if (riderSkill(n) === 'shortcut') extra = Math.max(0, extra - 1);
+  n.current.quality = roundQuality(100 - extra * qualityLossPerMinute({ thermo: n.upgrades.includes('thermo'), tired }));
   enterStreet(n);
   const street = streetScene(n.period, currentWeather(n));
   if (!n.streets.includes(street)) n.streets.push(street);
@@ -900,8 +979,10 @@ function eventMatches(s: JourneyState, ev: JourneyEvent, stage: JourneyEventStag
 }
 
 export function pickJourneyEvent(s: JourneyState, stage: JourneyEventStage): JourneyEvent | null {
-  const pool = JOURNEY_EVENTS.filter((ev) => eventMatches(s, ev, stage));
-  if (!pool.length) return null;
+  const all = JOURNEY_EVENTS.filter((ev) => eventMatches(s, ev, stage));
+  if (!all.length) return null;
+  const fresh = all.filter((ev) => !s.seenEvents.includes(ev.id));
+  const pool = fresh.length ? fresh : all;
   if (s.current?.kind === 'special' && stage === 'home') return null;
   // 熟客有自己的故事，门口不再插别的小状况。
   if (s.current?.regularId && stage === 'home') return null;
@@ -911,7 +992,7 @@ export function pickJourneyEvent(s: JourneyState, stage: JourneyEventStage): Jou
     if (shower) return shower;
   }
   if (stage === 'shop' && s.current?.note.includes('小猫') && !s.usedEvents.includes('kitten_draw')) {
-    const kitten = pool.find((ev) => ev.id === 'kitten_draw');
+    const kitten = all.find((ev) => ev.id === 'kitten_draw');
     if (kitten) return kitten;
   }
   if (stage === 'street' && currentWeather(s) === 'rain' && !s.usedEvents.includes('rain_ride')) {
@@ -922,7 +1003,8 @@ export function pickJourneyEvent(s: JourneyState, stage: JourneyEventStage): Jou
     const towel = pool.find((ev) => ev.id === 'shop_towel');
     if (towel && rand(s) < 0.72) return towel;
   }
-  if (rand(s) > 0.74) return null;
+  // 这一类都见过了就少插一点，免得同一件事反复发生。
+  if (rand(s) > (fresh.length ? 0.74 : 0.35)) return null;
   const ranked = [...pool].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   const top = ranked[0];
   if ((top.priority ?? 0) >= 70 && rand(s) < 0.7) return top;
@@ -970,6 +1052,7 @@ function maybeEventBeat(s: JourneyState, stage: JourneyEventStage): Beat | null 
   const ev = pickJourneyEvent(s, stage);
   if (!ev) return null;
   s.usedEvents.push(ev.id);
+  if (!s.seenEvents.includes(ev.id)) s.seenEvents.push(ev.id);
   return eventBeat(s, ev);
 }
 
@@ -1046,7 +1129,6 @@ function finishDelivery(s: JourneyState): JourneyState {
   s.beatQueue = [];
   if (s.orders.length === 0 && s.period === 'noon') {
     s.period = 'evening';
-    s.weatherEvening = s.day === 1 ? 'rain' : rollWeather(s, 'evening');
     s.orders = rollOrders(s, 'evening');
   }
   s.beat = stationBeat(s);
@@ -1093,6 +1175,10 @@ export function choose(s: JourneyState, idx: number): JourneyState {
   return n;
 }
 
+function roundQuality(q: number): number {
+  return Math.max(20, Math.round(q * 10) / 10);
+}
+
 /** 这一步花的时间让餐变凉；颠簸可能洒；用心的选择攒好评。 */
 function applyChoice(n: JourneyState, c: Choice) {
   const o = n.current!;
@@ -1103,8 +1189,9 @@ function applyChoice(n: JourneyState, c: Choice) {
   let loss = minutes * qualityLossPerMinute({ thermo: n.upgrades.includes('thermo'), tired });
   const raining = currentWeather(n) === 'rain' && n.stage === 'street';
   if (raining && !n.upgrades.includes('raincover')) loss += minutes * (skill === 'steady' ? 0.3 : 0.8);
-  o.quality = Math.max(20, Math.round((o.quality - loss) * 10) / 10);
+  o.quality = roundQuality(o.quality - loss);
   o.care += c.care ?? 0;
+  o.warmth += c.warmth ?? 0;
   const risk = c.risk ?? 0;
   if (risk > 0) {
     const safe = n.upgrades.includes('mount') || skill === 'shortcut' || skill === 'steady';
@@ -1124,11 +1211,23 @@ function rateDelivery(n: JourneyState): Rating {
   const skill = riderSkill(n);
   const bonus = skill === 'careful' && o.kind === 'special' ? 1 : 0;
   const stars = starsFor(o.quality, o.care, !!o.spilled, bonus);
-  const pay = o.kind === 'special' ? 12 : 6;
+  const pay = orderPay(o);
   let tip = stars >= 5 ? 3 + Math.floor(rand(n) * 6) : stars === 4 ? 1 + Math.floor(rand(n) * 3) : 0;
   if (skill === 'charm' && tip > 0) tip = Math.round(tip * 1.5);
-  const line = `顾客评价 ${starText(stars)} · 配送费 ¥${pay}${tip ? ` · 小费 ¥${tip}` : ''}`;
-  const rating: Rating = { stars, pay, tip, quality: Math.round(o.quality), spilled: !!o.spilled, line };
+  n.streak = nextStreak(n.streak, stars);
+  n.bestStreak = Math.max(n.bestStreak, n.streak);
+  const bonusTip = streakTip(n.streak, stars);
+  tip += bonusTip;
+  const met = orderWishMet(o);
+  if (met) {
+    tip += WISH_TIP + (n.upgrades.includes('cards') ? 3 : 0);
+    n.warmth += WISH_WARMTH;
+    n.wishes++;
+  }
+  let line = `顾客评价 ${starText(stars)} · 配送费 ¥${pay}${tip ? ` · 小费 ¥${tip}` : ''}`;
+  if (o.wish) line += met ? `\n心意「${WISH[o.wish].name}」达成，对方特意多给了小费。` : `\n心意「${WISH[o.wish].name}」没赶上：${WISH[o.wish].missed}。`;
+  if (bonusTip) line += `\n连续 ${n.streak} 个五星，小费多了 ¥${bonusTip}。`;
+  const rating: Rating = { stars, pay, tip, quality: Math.round(o.quality), spilled: !!o.spilled, wish: o.wish ? met : undefined, line };
   n.lastRating = rating;
   n.money += pay + tip;
   n.stars.push(stars);
@@ -1136,7 +1235,8 @@ function rateDelivery(n: JourneyState): Rating {
   t.income += pay + tip;
   t.stars.push(stars);
   if (o.kind === 'special') t.specials++;
-  if (o.regularId) t.regulars++;
+  if (met) { t.wishes++; t.warmth += WISH_WARMTH; }
+  if (o.regularId) { t.regulars++; t.regularIds.push(o.regularId); }
   if (o.spilled) t.spills++;
   if (currentWeather(n) === 'rain') t.rainDeliveries++;
   const d = districtOf(o.buildingId);
@@ -1173,6 +1273,7 @@ export function nextJourneyDay(s: JourneyState): JourneyState {
       familiarRegulars: Object.values(n.regularVisits).filter((v) => v >= 3).length,
       upgrades: n.upgrades.length,
       money: n.money,
+      wishes: n.wishes,
     });
     n.ending = ending.title;
     n.endingText = ending.text;
@@ -1211,6 +1312,10 @@ export function deserializeJourney(json: string): JourneyState | null {
     s.shops ??= [];
     s.homes ??= [];
     s.usedEvents ??= [];
+    s.seenEvents ??= [...s.usedEvents];
+    s.streak ??= 0;
+    s.bestStreak ??= 0;
+    s.wishes ??= 0;
     s.beatQueue ??= [];
     s.album ??= [];
     s.storyFlags ??= [];
@@ -1224,12 +1329,13 @@ export function deserializeJourney(json: string): JourneyState | null {
     s.runs ??= {};
     s.regularVisits ??= {};
     s.merchantVisits ??= {};
-    s.todayStats ??= emptyToday();
+    s.todayStats = { ...emptyToday(), ...s.todayStats };
     s.lastRating ??= null;
     s.endingText ??= null;
     for (const o of [...(s.orders ?? []), ...(s.current ? [s.current] : [])]) {
       o.quality ??= 100;
       o.care ??= 0;
+      o.warmth ??= 0;
     }
     return s;
   } catch { return null; }
