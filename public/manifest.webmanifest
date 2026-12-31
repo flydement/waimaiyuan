@@ -1,0 +1,1 @@
+{ "name": "外卖员 · 像素模拟经营", "short_name": "外卖员", "start_url": "./", "display": "standalone", "background_color": "#2A2438", "theme_color": "#3A3150", "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml" }] }
