@@ -5,10 +5,11 @@ import {
   BUILDING_CUSTOMER_SCENE, CUSTOMER_SCENES, MERCHANT_OWNER_PHOTO, MERCHANT_SHOP_SCENE, SHOP_SCENES,
   customerSceneOf, ownerPhotoOf, shopSceneOf,
 } from '../src/engine/cast';
-import { ERRAND_STORIES, HOTEL, SPECIAL_MERCHANTS } from '../src/engine/errands';
+import { ALBUM_PEOPLE } from '../src/engine/album';
+import { ERRAND_STORIES, HOTEL, HOSPITAL, BAR, PARK, SPECIAL_MERCHANTS } from '../src/engine/errands';
 import { JOURNEY_EVENTS } from '../src/engine/content/journeyEvents';
 import {
-  acceptOrder, choose, closeDay, continueBeat, customerScene, deserializeJourney, newJourney, nextJourneyDay,
+  acceptOrder, choose, closeDay, continueBeat, currentWeather, customerScene, deserializeJourney, newJourney, nextJourneyDay,
   openStation, orderCustomerScene, orderShopScene, serializeJourney, shopScene, todayOrders,
   type JourneyState,
 } from '../src/engine/journey';
@@ -47,7 +48,7 @@ describe('沉浸配送流程', () => {
     expect(portraitUrl(s.beat!.speakerId)).toBeTruthy();
     s = playUntil(s, 'community');
     expect(s.stage).toBe('community');
-    expect(['community_old', 'community_modern', 'customer_hotel']).toContain(s.beat?.scene);
+    expect(['community_old', 'community_modern', 'customer_hotel', 'customer_hospital', 'customer_bar', 'customer_park']).toContain(s.beat?.scene);
     s = playUntil(s, 'home');
     expect(s.stage).toBe('home');
     expect(CUSTOMER_SCENES).toContain(s.beat?.scene);
@@ -110,22 +111,43 @@ describe('多场景与立绘映射', () => {
       expect(portraitUrl(ownerPhotoOf(m.id)), m.id).toContain(`portrait_${MERCHANT_OWNER_PHOTO[m.id]}.webp`);
       expect(portraitUrl(m.owner.id), m.owner.id).toBeTruthy();
     }
-    expect(new Set(MERCHANTS.map((m) => shopScene(m.id))).size).toBe(5);
+    expect(new Set(MERCHANTS.map((m) => shopScene(m.id))).size).toBe(6);
   });
 
-  it('花店、药房和酒店都有独立场景与立绘', () => {
-    expect(SPECIAL_MERCHANTS.map((m) => m.id)).toEqual(['m_flower', 'm_pharmacy']);
+  it('花店、药房、宠物店、蛋糕工坊和酒店都有独立场景与立绘', () => {
+    expect(SPECIAL_MERCHANTS.map((m) => m.id)).toEqual(['m_flower', 'm_pharmacy', 'm_pet']);
     expect(shopScene('m_flower')).toBe('shop_flower');
     expect(shopScene('m_pharmacy')).toBe('shop_pharmacy');
+    expect(shopScene('m_pet')).toBe('shop_pet');
+    expect(shopScene('m_cake')).toBe('shop_cake');
     expect(customerScene(HOTEL.id)).toBe('customer_hotel');
+    expect(customerScene(HOSPITAL.id)).toBe('customer_hospital');
+    expect(customerScene(BAR.id)).toBe('customer_bar');
+    expect(customerScene(PARK.id)).toBe('customer_park');
     expect(portraitUrl('owner_florist')).toContain('portrait_owner_florist.webp');
     expect(portraitUrl('owner_pharmacist')).toContain('portrait_owner_pharmacist.webp');
+    expect(portraitUrl('owner_pet')).toContain('portrait_owner_pet.webp');
+    expect(portraitUrl('owner_cake')).toContain('portrait_owner_cake.webp');
     expect(portraitUrl('customer_couple')).toContain('portrait_customer_couple.webp');
+    expect(portraitUrl('customer_nurse')).toContain('portrait_customer_nurse.webp');
+    expect(portraitUrl('customer_singer')).toContain('portrait_customer_singer.webp');
+    expect(portraitUrl('customer_groom')).toContain('portrait_customer_groom.webp');
+    expect(portraitUrl('customer_guard')).toContain('portrait_customer_guard.webp');
     expect(portraitUrl('o_florist')).toContain('portrait_owner_florist.webp');
     expect(portraitUrl('o_pharma')).toContain('portrait_owner_pharmacist.webp');
+    expect(portraitUrl('o_pet')).toContain('portrait_owner_pet.webp');
+    expect(portraitUrl('o_cake')).toContain('portrait_owner_cake.webp');
+    expect(portraitUrl('r_guard')).toContain('portrait_customer_guard.webp');
+    expect(portraitUrl('r_singer')).toContain('portrait_customer_singer.webp');
     expect(sceneUrl('shop_flower')).toContain('scene_shop_flower.webp');
     expect(sceneUrl('shop_pharmacy')).toContain('scene_shop_pharmacy.webp');
+    expect(sceneUrl('shop_pet')).toContain('scene_shop_pet.webp');
+    expect(sceneUrl('shop_cake')).toContain('scene_shop_cake.webp');
     expect(sceneUrl('customer_hotel')).toContain('scene_customer_hotel.webp');
+    expect(sceneUrl('customer_hospital')).toContain('scene_customer_hospital.webp');
+    expect(sceneUrl('customer_bar')).toContain('scene_customer_bar.webp');
+    expect(sceneUrl('customer_park')).toContain('scene_customer_park.webp');
+    expect(sceneUrl('street_rain')).toContain('scene_street_rain.webp');
   });
 
   it('每栋楼都落到客户场景', () => {
@@ -166,6 +188,9 @@ describe('多场景与立绘映射', () => {
     expect(portraitUrl('customer_student')).toContain('portrait_customer_student.webp');
     expect(portraitUrl('customer_mom')).toContain('portrait_customer_mom.webp');
     expect(portraitUrl('customer_elder')).toContain('portrait_customer_elder.webp');
+    expect(portraitUrl('owner_pet')).toContain('portrait_owner_pet.webp');
+    expect(portraitUrl('owner_cake')).toContain('portrait_owner_cake.webp');
+    expect(portraitUrl('customer_guard')).toContain('portrait_customer_guard.webp');
     expect(portraitUrl('o_chen')).toContain('portrait_owner_chef.webp');
     expect(portraitUrl('r_student')).toContain('portrait_customer_student.webp');
     expect(portraitUrl('nobody')).toBeNull();
@@ -175,7 +200,7 @@ describe('多场景与立绘映射', () => {
 describe('特别物品订单', () => {
   it('故事库覆盖鲜花、隐私闪送和更多生活急件', () => {
     const ids = ERRAND_STORIES.map((s) => s.id);
-    expect(ids).toEqual(expect.arrayContaining(['flower', 'privacy', 'medicine', 'charger', 'cake', 'pet', 'umbrella']));
+    expect(ids).toEqual(expect.arrayContaining(['flower', 'privacy', 'medicine', 'charger', 'cake', 'pet', 'umbrella', 'proposal', 'hospital', 'bar']));
     expect(ERRAND_STORIES.find((s) => s.id === 'flower')?.tag).toBe('鲜花急送');
     expect(ERRAND_STORIES.find((s) => s.id === 'privacy')?.tag).toBe('隐私闪送');
     expect(ERRAND_STORIES.find((s) => s.id === 'privacy')?.home.text).toContain('忘带了');
@@ -230,6 +255,10 @@ describe('中途事件', () => {
     expect(ids).toContain('office_meeting');
     expect(ids).toContain('baby_sleep');
     expect(ids).toContain('gate_register');
+    expect(ids).toContain('guard_ask');
+    expect(ids).toContain('rain_ride');
+    expect(ids).toContain('shop_towel');
+    expect(ids).toContain('kitten_draw');
     const shower = JOURNEY_EVENTS.find((e) => e.id === 'shower')!;
     expect(shower.title).toBe('客户在洗澡');
     expect(shower.tag).toBe('门口小状况');
@@ -289,6 +318,88 @@ describe('素材路径', () => {
     expect(sceneUrl('customer_villa')).toContain('assets/scenes/scene_customer_villa.webp');
     expect(sceneUrl('shop_flower')).toContain('assets/scenes/scene_shop_flower.webp');
     expect(sceneUrl('customer_hotel')).toContain('assets/scenes/scene_customer_hotel.webp');
+    expect(sceneUrl('street_rain')).toContain('assets/scenes/scene_street_rain.webp');
+    expect(sceneUrl('shop_pet')).toContain('assets/scenes/scene_shop_pet.webp');
+    expect(sceneUrl('customer_park')).toContain('assets/scenes/scene_customer_park.webp');
     expect(assetUrl('assets/scenes/scene_station.webp').includes('assets/scenes/scene_station.webp')).toBe(true);
+  });
+});
+
+describe('天气、图鉴与新故事线', () => {
+  it('第一天傍晚固定细雨，骑行切到雨夜街道', () => {
+    let s = openStation(newJourney(5, '阿远', 'a'), 'noon');
+    expect(['clear', 'breeze']).toContain(s.weatherNoon);
+    for (let n = 0; n < 3; n++) {
+      s = acceptOrder(s, s.orders[0].id);
+      s = finishOrder(s);
+    }
+    expect(s.period).toBe('evening');
+    expect(s.weatherEvening).toBe('rain');
+    expect(currentWeather(s)).toBe('rain');
+    s = acceptOrder(s, s.orders[0].id);
+    expect(s.stage).toBe('street');
+    expect(s.beat?.scene).toBe('street_rain');
+    expect(s.beat?.title).toMatch(/雨/);
+  });
+
+  it('居家小区阶段会亮出保安大叔立绘', () => {
+    let hit = false;
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
+      let s = openStation(newJourney(seed, '阿远', 'a'), 'noon');
+      const order = s.orders.find((o) => ['customer_home', 'customer_villa'].includes(orderCustomerScene(o)));
+      if (!order) continue;
+      s = acceptOrder(s, order.id);
+      s = playUntil(s, 'community');
+      expect(s.beat?.rightId).toBe('customer_guard');
+      expect(s.beat?.speakerName).toBe('老张');
+      expect(portraitUrl(s.beat!.rightId!)).toContain('portrait_customer_guard.webp');
+      expect(s.album.some((x) => x.id === 'customer_guard')).toBe(true);
+      hit = true;
+      break;
+    }
+    expect(hit).toBe(true);
+  });
+
+  it('送完一单后图鉴会收录遇见的人', () => {
+    let s = openStation(newJourney(7, '阿远', 'a'), 'noon');
+    expect(s.album).toEqual([]);
+    expect(ALBUM_PEOPLE.length).toBe(17);
+    s = acceptOrder(s, s.orders[0].id);
+    s = finishOrder(s);
+    expect(s.album.length).toBeGreaterThan(0);
+    expect(s.album.every((x) => ALBUM_PEOPLE.some((p) => p.id === x.id))).toBe(true);
+    const saved = deserializeJourney(serializeJourney(s))!;
+    expect(saved.album.length).toBe(s.album.length);
+    expect(saved.weatherEvening).toBe(s.weatherEvening);
+  });
+
+  it('新故事线能走到宠物店、蛋糕工坊、公园、医院或清吧', () => {
+    const want = {
+      pet: { shop: 'shop_pet', photo: 'owner_pet', home: ['customer_home', 'customer_villa'] },
+      proposal: { shop: 'shop_cake', photo: 'owner_cake', home: ['customer_park'] },
+      hospital: { shop: 'shop_noodle', photo: 'owner_chef', home: ['customer_hospital'] },
+      bar: { shop: 'shop_pharmacy', photo: 'owner_pharmacist', home: ['customer_bar'] },
+    } as const;
+    const hit = new Set<string>();
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]) {
+      let s = openStation(newJourney(seed, '阿远', 'a'), 'noon');
+      for (let n = 0; n < 3; n++) {
+        s = acceptOrder(s, s.orders[0].id);
+        s = finishOrder(s);
+      }
+      for (const order of s.orders) {
+        const spec = order.storyId ? want[order.storyId as keyof typeof want] : null;
+        if (!spec || hit.has(order.storyId!)) continue;
+        let t = acceptOrder(s, order.id);
+        t = playUntil(t, 'shop');
+        expect(t.beat?.scene).toBe(spec.shop);
+        expect(t.beat?.rightId).toBe(spec.photo);
+        t = playUntil(t, 'home');
+        expect(spec.home).toContain(t.beat?.scene);
+        hit.add(order.storyId!);
+      }
+      if (hit.size === 4) break;
+    }
+    expect([...hit].sort()).toEqual(['bar', 'hospital', 'pet', 'proposal']);
   });
 });

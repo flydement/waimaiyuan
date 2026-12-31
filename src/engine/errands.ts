@@ -2,7 +2,7 @@ import type { BuildingDef, Character, MerchantDef } from './types';
 import type { CustomerPhotoId, CustomerSceneId } from './cast';
 
 export type OrderKind = 'food' | 'special';
-export type OrderTag = '热饭外送' | '鲜花急送' | '隐私闪送' | '急件跑腿' | '深夜救急';
+export type OrderTag = '热饭外送' | '鲜花急送' | '隐私闪送' | '急件跑腿' | '深夜救急' | '求婚急送' | '夜班暖心' | '驻唱急件' | '萌宠救急';
 
 export interface ErrandTalk {
   title: string;
@@ -19,8 +19,11 @@ export interface ErrandStory {
   destScenes: CustomerSceneId[];
   customerPhoto?: CustomerPhotoId;
   customerNames: string[];
+  requiresFlag?: string;
+  setsFlag?: string;
   shop: ErrandTalk;
   home: ErrandTalk;
+  sequelHome?: ErrandTalk;
 }
 
 const owner = (id: string, name: string, role: string): Character => ({
@@ -36,8 +39,13 @@ export const SPECIAL_MERCHANTS: MerchantDef[] = [
   },
   {
     id: 'm_pharmacy', name: '康宁 24H 药房', district: 'jinrong', prep: 2, color: '#4F86C6',
-    dishes: ['隐私急件', '退烧药', '暖胃贴'],
+    dishes: ['隐私急件', '退烧药', '暖胃贴', '润喉含片'],
     owner: owner('o_pharma', '沈药师', '夜班药师，说话轻，办事稳'),
+  },
+  {
+    id: 'm_pet', name: '橘猫生活馆', district: 'cuihu', prep: 3, color: '#E0A15A',
+    dishes: ['猫罐头和逗猫棒', '幼猫粮', '宠物湿巾'],
+    owner: owner('o_pet', '阿柚', '宠物生活馆店主，怀里总抱着一只橘猫'),
   },
 ];
 
@@ -46,6 +54,16 @@ export const SPECIAL_MERCHANT: Record<string, MerchantDef> = Object.fromEntries(
 export const HOTEL: BuildingDef = {
   id: 'ht_bay', name: '临江湾精品酒店', district: 'jinrong', kind: 'office', floors: 18,
 };
+export const HOSPITAL: BuildingDef = {
+  id: 'hs_ward', name: '临江市第一医院住院部', district: 'jinrong', kind: 'office', floors: 12,
+};
+export const BAR: BuildingDef = {
+  id: 'bar_lane', name: '巷口慢半拍清吧', district: 'laojie', kind: 'qilou', floors: 2,
+};
+export const PARK: BuildingDef = {
+  id: 'pk_river', name: '滨江公园江畔长椅', district: 'jinrong', kind: 'office', floors: 1,
+};
+export const EXTRA_BUILDINGS: BuildingDef[] = [HOTEL, HOSPITAL, BAR, PARK];
 
 export const ERRAND_STORIES: ErrandStory[] = [
   {
@@ -54,8 +72,9 @@ export const ERRAND_STORIES: ErrandStory[] = [
     merchantId: 'm_flower',
     item: '红玫瑰花束',
     note: '贺卡请一起送到，路上避风，别把花瓣吹乱。',
-    destScenes: ['customer_office', 'customer_home', 'customer_hotel'],
+    destScenes: ['customer_office', 'customer_home', 'customer_hotel', 'customer_park'],
     customerNames: ['林小姐', '陈小姐', '周小姐', '何小姐'],
+    setsFlag: 'flower',
     shop: {
       title: '取花束',
       text: '林夏一边系丝带一边轻声念贺卡：「纪念日快乐。上次是我不好，这束花想先替我说对不起。」她把花束转正：「路上避着风，花瓣娇气。」',
@@ -73,6 +92,14 @@ export const ERRAND_STORIES: ErrandStory[] = [
         { label: '悄悄递上贺卡，微笑离开', result: '你把花束和贺卡一起递上，没有多问。{customer}低头看卡片，嘴角慢慢弯起来。', warmth: 2, note: '把花束和贺卡悄悄交到收花人手里' },
       ],
     },
+    sequelHome: {
+      title: '又是那束花的后续',
+      text: '{customer}看见你，先笑了：「上次那束花，我们后来好好谈过了。今天这单，是想再谢谢你当时没有催。」',
+      choices: [
+        { label: '把花递过去，说一声那就好', result: '{customer}把新贺卡翻过来，上面只写了两个字：和好。', warmth: 3, note: '再次送花时听见熟客说已经和好' },
+        { label: '轻轻点头，不追问细节', result: '你把花放稳。{customer}抱着花，像把上次没说完的话也收下了。', warmth: 2, note: '熟客再次收花，故事有了后续' },
+      ],
+    },
   },
   {
     id: 'privacy',
@@ -83,6 +110,7 @@ export const ERRAND_STORIES: ErrandStory[] = [
     destScenes: ['customer_hotel'],
     customerPhoto: 'customer_couple',
     customerNames: ['周先生', '陈先生', '林先生'],
+    setsFlag: 'privacy',
     shop: {
       title: '取隐私急件',
       text: '沈药师把一个封得严严实实的纯黑袋子推过来，声音不高：「老规矩，备注写着千万别大声喊品名。悄悄放门口，或轻敲一下就行。」',
@@ -97,6 +125,33 @@ export const ERRAND_STORIES: ErrandStory[] = [
       choices: [
         { label: '明白，祝二位纪念日愉快', result: '你把黑袋子递过去，声音也放轻。{customer}连声道谢，门轻轻合上，走廊又安静下来。', warmth: 3, note: '在酒店门口体面交接了隐私急件，并送上纪念日祝福' },
         { label: '放门口您慢拿，不打扰啦', result: '你把袋子放在门边，退后半步。门里传来一声很轻的「谢谢」，像松了一大口气。', warmth: 3, note: '把隐私袋放在酒店门口，没有打扰客人' },
+      ],
+    },
+  },
+  {
+    id: 'privacy_again',
+    tag: '深夜救急',
+    merchantId: 'm_pharmacy',
+    item: '热牛奶和暖宝宝',
+    note: '上次那位酒店客人又下单了，还是请轻敲门。',
+    destScenes: ['customer_hotel'],
+    customerPhoto: 'customer_couple',
+    customerNames: ['周先生', '陈先生', '林先生'],
+    requiresFlag: 'privacy',
+    shop: {
+      title: '取急送物品',
+      text: '沈药师看见小票，笑了一下：「又是那位纪念日客人。这次不是隐私袋，是热牛奶。他还是写着轻敲门。」',
+      choices: [
+        { label: '把牛奶装进保温袋', result: '沈药师把杯口按紧：「熟客也要稳稳送到。」', warmth: 2, note: '给酒店熟客的热牛奶加了保温' },
+        { label: '确认备注仍是轻敲门', result: '备注没变。你把袋子提稳，准备再走一趟安静的走廊。', warmth: 1, note: '确认了酒店熟客仍要求轻敲门' },
+      ],
+    },
+    home: {
+      title: '熟客又开了一条门缝',
+      text: '还是那条走廊。{customer}认出你，声音比上次松快：「又是你啊。上次真的救急。今天只是想喝口热的，顺便说声谢谢。」',
+      choices: [
+        { label: '把热牛奶递过去，祝他们玩得开心', result: '{customer}接过杯子，耳朵又红了一下：「下次纪念日，我们还找你们站。」', warmth: 3, note: '酒店熟客再次下单，当面道了谢' },
+        { label: '放门口，轻声说已经送到', result: '门里应了一声。这一次，谢谢说得比上次更清楚。', warmth: 2, note: '按熟客习惯把热牛奶放在酒店门口' },
       ],
     },
   },
@@ -178,25 +233,26 @@ export const ERRAND_STORIES: ErrandStory[] = [
   },
   {
     id: 'pet',
-    tag: '急件跑腿',
-    merchantId: 'm_xiaomai',
-    item: '猫粮和逗猫棒',
+    tag: '萌宠救急',
+    merchantId: 'm_pet',
+    item: '猫罐头和逗猫棒',
     note: '猫主子今晚绝食抗议，麻烦快点，它已经在门口叫了。',
     destScenes: ['customer_home', 'customer_villa'],
     customerNames: ['苏姐', '林太太', '周女士'],
+    setsFlag: 'pet',
     shop: {
       title: '取急送物品',
-      text: '店主把猫粮和逗猫棒装好：「又是给猫加班。袋子扎紧，别让味道一路漏出去。」',
+      text: '阿柚怀里的橘猫探出脑袋。他把猫罐头和逗猫棒装好：「又是给猫加班。袋子扎紧，别让味道一路漏出去。」',
       choices: [
-        { label: '核对口味，别拿成狗粮', result: '包装上的猫爪印对上了。店主笑：「上次有人拿错，猫更生气。」', warmth: 1, note: '核对了猫粮口味' },
-        { label: '把逗猫棒单独放好，免得压断', result: '逗猫棒被纸套护住。你把袋子提稳，准备出发。', warmth: 1, note: '把逗猫棒单独护好' },
+        { label: '核对口味，别拿成狗粮', result: '包装上的猫爪印对上了。阿柚笑：「上次有人拿错，猫更生气。」', warmth: 1, note: '核对了猫粮口味' },
+        { label: '把逗猫棒单独放好，免得压断', result: '逗猫棒被纸套护住。橘猫盯着袋子，像在验收。', warmth: 1, note: '把逗猫棒单独护好' },
       ],
     },
     home: {
       title: '递上急件',
       text: '门一开，一只猫先探出脑袋。{customer}松了口气：「它从傍晚叫到现在。你可算来了。」',
       choices: [
-        { label: '把猫粮递过去，顺便夸一句猫很有精神', result: '猫已经开始扒袋子。{customer}笑出声：「它比我还着急。」', warmth: 2, note: '把猫粮和逗猫棒交到铲屎官手里' },
+        { label: '把猫粮递过去，顺便撸一把探头的小猫', result: '猫先闻了闻你的手，才去扒袋子。{customer}笑出声：「它比我还着急，也比我先原谅你。」', warmth: 3, note: '把猫粮交到铲屎官手里，还撸到了探头的小猫' },
         { label: '按备注把袋子放门口，轻声说已经送到', result: '猫先一步把爪子搭上袋子。{customer}赶紧抱起它：「谢谢，今晚能消停了。」', warmth: 2, note: '把宠物急件送到门口' },
       ],
     },
@@ -226,6 +282,178 @@ export const ERRAND_STORIES: ErrandStory[] = [
       ],
     },
   },
+  {
+    id: 'proposal',
+    tag: '求婚急送',
+    merchantId: 'm_cake',
+    item: '求婚蛋糕和戒指惊喜盒',
+    note: '蛋糕别晃，戒指盒请藏在夹层，江畔长椅见。',
+    destScenes: ['customer_park'],
+    customerPhoto: 'customer_groom',
+    customerNames: ['周先生', '陈先生', '林先生'],
+    setsFlag: 'proposal',
+    shop: {
+      title: '取急送物品',
+      text: '甜甜把蛋糕盒和一只小丝绒盒分开托着：「戒指在夹层。路上千万别晃，他今晚要在江边把这句话说出口。」',
+      choices: [
+        { label: '确认戒指盒藏好，蛋糕也放平', result: '夹层扣上了。甜甜把丝带按平：「祝他成功。你也慢一点骑。」', warmth: 2, note: '确认了求婚蛋糕和戒指惊喜盒' },
+        { label: '请再加一块防震垫', result: '甜甜垫好防震棉：「江边风大，盒子要稳。」', warmth: 2, note: '给求婚蛋糕加了防震垫' },
+      ],
+    },
+    home: {
+      title: '江畔的长椅',
+      text: '{customer}在长椅旁搓着手，看见蛋糕先深吸一口气：「她还在路上。盒子……没晃到吧？」江风把路灯吹得轻轻晃。',
+      choices: [
+        { label: '帮他把蛋糕藏在长椅旁，并祝福求婚成功', result: '你把蛋糕藏到长椅侧面，戒指盒留在他掌心。{customer}点头：「谢谢。等她来，我就说。」', warmth: 3, note: '帮准新郎把求婚蛋糕藏在江畔长椅旁' },
+        { label: '主动提出帮他们俩拍一张纪念合影', result: '{customer}愣了一下，随即把手机递过来：「要是她答应，麻烦你按一下。」江面倒着城市的灯。', warmth: 3, note: '答应帮求婚的两人拍一张江畔合影' },
+      ],
+    },
+    sequelHome: {
+      title: '求婚之后的江边',
+      text: '{customer}又站在那张长椅旁，这次手里没有戒指盒，只有一张合影。「她答应了。今天这单，是想请你再看一眼我们当时站过的地方。」',
+      choices: [
+        { label: '恭喜他们，把东西稳稳递过去', result: '{customer}把合影翻过来给你看：「那天要是没有你，蛋糕可能先一步掉进江风里。」', warmth: 3, note: '再次来到江畔，听见求婚已经成功' },
+        { label: '笑着说下次路过还来看看这张长椅', result: '江风还是那样。{customer}把东西收好：「那就说定了。」', warmth: 2, note: '和求婚成功的熟客约好再来江边' },
+      ],
+    },
+  },
+  {
+    id: 'proposal_flower',
+    tag: '鲜花急送',
+    merchantId: 'm_flower',
+    item: '求婚用的白玫瑰',
+    note: '花不要喷水，送到滨江公园长椅，他在等。',
+    destScenes: ['customer_park'],
+    customerPhoto: 'customer_groom',
+    customerNames: ['周先生', '陈先生'],
+    setsFlag: 'proposal',
+    shop: {
+      title: '取花束',
+      text: '林夏把白玫瑰束好：「这束是给要求婚的人。花瓣上别沾水，他紧张，花不能再乱。」',
+      choices: [
+        { label: '请再护一层纸，免得江风吹散', result: '林夏把纸角折好：「江边风大，你托稳底部。」', warmth: 2, note: '给求婚花束多护了一层纸' },
+        { label: '核对是不是送到公园长椅', result: '地址对上了。林夏轻声说：「祝他顺利。」', warmth: 1, note: '核对了求婚花束要送到江畔' },
+      ],
+    },
+    home: {
+      title: '把花送到江边',
+      text: '{customer}搓着手迎上来：「花到了就好。她喜欢白玫瑰。我……我还在练那句话。」',
+      choices: [
+        { label: '把花递过去，祝他求婚成功', result: '你把花束放进他臂弯。{customer}深吸一口气：「谢谢。等她来。」', warmth: 3, note: '把求婚花束交到江畔的准新郎手里' },
+        { label: '帮他把花靠在长椅边，先别让她看见', result: '花藏好了。{customer}反复整理衣领，像终于有了一点底气。', warmth: 3, note: '帮准新郎把求婚花束先藏在长椅边' },
+      ],
+    },
+  },
+  {
+    id: 'hospital',
+    tag: '夜班暖心',
+    merchantId: 'm_zhou',
+    item: '热粥和退烧贴',
+    note: '住院部走廊，护士站旁边。请轻声，病人刚睡着。',
+    destScenes: ['customer_hospital'],
+    customerPhoto: 'customer_nurse',
+    customerNames: ['苏护士', '林护士', '何护士'],
+    setsFlag: 'hospital',
+    shop: {
+      title: '取餐',
+      text: '粥铺把热粥封好，又把退烧贴夹在袋侧：「医院那单要轻。粥要热，脚步要轻。」',
+      choices: [
+        { label: '确认粥没有洒，退烧贴也在', result: '封口按紧了。老板把袋子递过来：「替我跟值班的人说一声辛苦。」', warmth: 2, note: '确认了送往医院的热粥和退烧贴' },
+        { label: '请再套一只保温袋', result: '保温袋鼓鼓的。走廊再长，粥也不会先凉。', warmth: 1, note: '给医院暖心单加了保温袋' },
+      ],
+    },
+    home: {
+      title: '住院部走廊',
+      text: '走廊很静。{customer}从护士站旁走过来，声音放得很轻：「是给我的吧？刚下小夜班，家里人还在病房里。」',
+      choices: [
+        { label: '把热粥递过去，轻声说辛苦了', result: '{customer}捧着粥，眼睛弯了一下：「这句话今晚刚好够用。谢谢你走这么远。」', warmth: 3, note: '在医院走廊把热粥交给夜班护士，并说了辛苦' },
+        { label: '按备注放在护士站侧面，不打扰病房', result: '你把袋子放稳。{customer}点点头，转身时脚步仍旧很轻。', warmth: 2, note: '按备注把医院暖心单放在护士站旁' },
+      ],
+    },
+  },
+  {
+    id: 'hospital_pharmacy',
+    tag: '深夜救急',
+    merchantId: 'm_pharmacy',
+    item: '退烧贴和热奶茶',
+    note: '陪护到后半夜，人在住院部，请送到走廊。',
+    destScenes: ['customer_hospital'],
+    customerPhoto: 'customer_nurse',
+    customerNames: ['苏护士', '陪护的林小姐'],
+    shop: {
+      title: '取急送物品',
+      text: '沈药师把退烧贴和一杯还温着的奶茶装好：「医院走廊冷。贴敷的用法我写在袋子上了。」',
+      choices: [
+        { label: '核对用法，别送错规格', result: '规格对上了。沈药师点头：「陪护的人也需要被照顾一下。」', warmth: 2, note: '核对了送往医院的退烧贴' },
+        { label: '把奶茶单独固定，免得洒在走廊', result: '杯托卡紧了。你把袋子提稳。', warmth: 1, note: '把送往医院的奶茶固定好' },
+      ],
+    },
+    home: {
+      title: '走廊尽头的灯',
+      text: '{customer}靠在长椅边，看见袋子先松了口气：「家里人烧刚退一点。你来得正好。」',
+      choices: [
+        { label: '把东西递过去，叮嘱她也喝一口热的', result: '{customer}笑了笑：「我先照顾完里面，再喝。谢谢你记得我也是人。」', warmth: 3, note: '在医院把退烧贴和热饮交给陪护的人' },
+        { label: '轻声交接，不在走廊多停留', result: '交接很快。走廊重新安静下来，只剩监护仪远远的轻响。', warmth: 2, note: '在医院走廊轻声完成了交接' },
+      ],
+    },
+  },
+  {
+    id: 'bar',
+    tag: '驻唱急件',
+    merchantId: 'm_pharmacy',
+    item: '润喉含片和备用吉他弦',
+    note: '马上登台，嗓子紧，请送到清吧后门。',
+    destScenes: ['customer_bar'],
+    customerPhoto: 'customer_singer',
+    customerNames: ['阿杰', '阿澄', '老白'],
+    setsFlag: 'bar',
+    shop: {
+      title: '取急送物品',
+      text: '沈药师把润喉含片装好，又看了眼另一件：「吉他弦是隔壁便利店转过来的。他今晚要唱，别耽误。」',
+      choices: [
+        { label: '核对含片和琴弦都在', result: '两样都齐了。沈药师把袋子封好：「到了让他先含一片。」', warmth: 2, note: '核对了驻唱急件的含片和琴弦' },
+        { label: '把琴弦单独护好，免得折断', result: '琴弦被纸套护住。你把袋子放进餐箱上层。', warmth: 1, note: '把备用吉他弦单独护好' },
+      ],
+    },
+    home: {
+      title: '清吧后台口',
+      text: '木门后隐约有调音的声音。{customer}探出头，嗓子有点哑：「含片到了？弦也在？我十分钟后上台。」',
+      choices: [
+        { label: '把急件递过去，祝他今晚唱得顺', result: '{customer}含了一片，又试了试弦：「下次来，这杯我请。你坐靠窗那桌。」', warmth: 3, note: '把润喉含片和琴弦交给即将登台的驻唱歌手' },
+        { label: '站在门边听他试了一小段，再离开', result: '他轻轻哼了两句，对你抬了抬下巴：「稳了。谢了，兄弟。」', warmth: 3, note: '在清吧门口听驻唱歌手试了一小段' },
+      ],
+    },
+  },
+  {
+    id: 'bar_mart',
+    tag: '驻唱急件',
+    merchantId: 'm_xiaomai',
+    item: '醒酒汤料和润喉糖',
+    note: '驻唱间隙要用，请送到清吧，别走正门挤。',
+    destScenes: ['customer_bar'],
+    customerPhoto: 'customer_singer',
+    customerNames: ['阿杰', '阿澄'],
+    shop: {
+      title: '取急送物品',
+      text: '店主把醒酒汤料和润喉糖塞进纸袋：「清吧那单又来了。他嗓子金贵，糖要放在最上面。」',
+      choices: [
+        { label: '把润喉糖放在最上面', result: '袋子一层层码好。店主挥手：「去吧，别让他干等。」', warmth: 1, note: '把驻唱用的润喉糖放在袋口' },
+        { label: '再确认是后门交接', result: '备注写着后门。你记下了。', warmth: 1, note: '确认了清吧后门交接' },
+      ],
+    },
+    home: {
+      title: '吧台边的交接',
+      text: '{customer}从侧门出来，吉他还挎在肩上：「醒酒汤和糖？太好了，刚才有桌客人起哄，我嗓子先紧了。」',
+      choices: [
+        { label: '把袋子递过去，提醒先润嗓再上台', result: '{customer}撕开一颗糖：「听你的。唱完这首，我请你喝无酒精的。」', warmth: 3, note: '提醒驻唱歌手先润嗓再上台' },
+        { label: '按备注在后门完成交接', result: '侧门很快合上。里面响起试音的和弦，像这座城夜里还醒着的一小块。', warmth: 2, note: '在清吧后门完成了驻唱急件交接' },
+      ],
+    },
+  },
 ];
 
 export const ERRAND_STORY: Record<string, ErrandStory> = Object.fromEntries(ERRAND_STORIES.map((s) => [s.id, s]));
+
+export function availableStories(flags: string[]): ErrandStory[] {
+  return ERRAND_STORIES.filter((s) => !s.requiresFlag || flags.includes(s.requiresFlag));
+}

@@ -2,6 +2,7 @@ import type { CustomerSceneId, ShopSceneId } from '../cast';
 
 export type JourneyEventStage = 'street' | 'shop' | 'community' | 'home';
 export type JourneyEventTag = '中途插曲' | '店里小插曲' | '门口小状况';
+export type JourneyWeather = 'clear' | 'breeze' | 'rain';
 
 export interface JourneyEventChoice {
   label: string;
@@ -15,10 +16,12 @@ export interface JourneyEvent {
   stage: JourneyEventStage;
   tag: JourneyEventTag;
   title: string;
-  speaker: 'rider' | 'merchant' | 'customer';
+  speaker: 'rider' | 'merchant' | 'customer' | 'guard';
   shopScenes?: ShopSceneId[];
   customerScenes?: CustomerSceneId[];
   periods?: Array<'noon' | 'evening'>;
+  weather?: JourneyWeather[];
+  noteIncludes?: string;
   priority?: number;
   text: string;
   choices: JourneyEventChoice[];
@@ -85,6 +88,7 @@ export const JOURNEY_EVENTS: JourneyEvent[] = [
     tag: '中途插曲',
     title: '街头阵雨',
     speaker: 'rider',
+    weather: ['rain', 'breeze'],
     priority: 35,
     text: '骑到半路，一阵急雨砸下来，路边洒水车也刚过去，地面亮晶晶的。餐箱还热着，你得选一条不容易湿的路。',
     choices: [
@@ -120,12 +124,82 @@ export const JOURNEY_EVENTS: JourneyEvent[] = [
     stage: 'community',
     tag: '中途插曲',
     title: '小区门禁登记',
-    speaker: 'rider',
+    speaker: 'guard',
     customerScenes: ['customer_home', 'customer_villa'],
-    text: '{building}的门岗亮着灯。保安抬手：「外卖登记一下，哪一栋、找谁？」闸机还没开。',
+    priority: 72,
+    text: '{building}的门岗亮着灯。老张抬手：「外卖登记一下，哪一栋、找谁？」闸机还没开。他看了你一眼，又补一句：「雨天路滑，箱子抱稳。」',
     choices: [
       { label: '一项一项配合登记', result: '保安看了眼单号，抬杆放行：「电梯在右手，慢走。」', warmth: 1, note: '在小区门岗做了登记' },
-      { label: '打电话请客户跟门岗说一声', result: '{customer}在电话里跟保安确认了房号。闸机滴的一声开了。', warmth: 2, note: '请客户协助通过了门禁' },
+      { label: '打电话请客户跟门岗说一声', result: '{customer}在电话里跟老张确认了房号。闸机滴的一声开了。老张挥挥手：「去吧，电梯在右手。」', warmth: 2, note: '请客户协助通过了门禁' },
+    ],
+  },
+  {
+    id: 'guard_ask',
+    stage: 'community',
+    tag: '中途插曲',
+    title: '保安大叔指路',
+    speaker: 'guard',
+    customerScenes: ['customer_home', 'customer_villa'],
+    priority: 68,
+    text: '老张从岗亭探出头：「又是你们站？这栋楼的门牌有点绕。你是自己找，还是我给你指一下？」',
+    choices: [
+      { label: '请大叔指一下最近的单元门', result: '老张抬手指了指：「左手第二扇，灯还亮着的那户。」你道了谢。', warmth: 2, note: '请小区保安大叔指了路' },
+      { label: '先自己看一眼门牌，再跟他确认', result: '门牌对上了。老张点头：「眼神不错。下次下雨记得把雨衣拉链拉上。」', warmth: 1, note: '自己核对门牌后又跟保安确认了一次' },
+    ],
+  },
+  {
+    id: 'guard_chat',
+    stage: 'community',
+    tag: '中途插曲',
+    title: '岗亭边的两句闲话',
+    speaker: 'guard',
+    customerScenes: ['customer_home', 'customer_villa'],
+    text: '老张把登记本合上，忽然问：「今天跑了几单？年轻人别只顾着赶，水也要喝。」岗亭里的收音机放着很轻的旧歌。',
+    choices: [
+      { label: '停下来跟他聊两句再上楼', result: '老张笑了：「我就爱跟你们站的人说话。去吧，别让人家等。」', warmth: 2, note: '在小区岗亭和保安大叔聊了两句' },
+      { label: '道谢，说这单还得赶着送', result: '老张摆摆手：「赶可以，别摔。箱子比人金贵。」', warmth: 1, note: '跟保安大叔打了招呼后继续上楼' },
+    ],
+  },
+  {
+    id: 'rain_ride',
+    stage: 'street',
+    tag: '中途插曲',
+    title: '细雨里的骑行',
+    speaker: 'rider',
+    weather: ['rain'],
+    priority: 80,
+    text: '细雨把霓虹揉进路面。车把有点凉，餐箱却还稳。前面的店招在雨幕里一闪一闪。',
+    choices: [
+      { label: '放慢车速，贴着骑楼往前', result: '雨丝斜斜打在肩上。你把箱子扶正，听见自己的呼吸比平时清楚。', warmth: 1, note: '细雨里放慢车速，贴着骑楼往前' },
+      { label: '给餐箱再扣一层雨罩', result: '雨罩扣紧了。雨点打在箱盖上，里面的东西仍旧干着。', warmth: 2, note: '细雨里给餐箱扣上了雨罩' },
+    ],
+  },
+  {
+    id: 'shop_towel',
+    stage: 'shop',
+    tag: '店里小插曲',
+    title: '老板递来一条毛巾',
+    speaker: 'merchant',
+    weather: ['rain'],
+    priority: 78,
+    text: '{owner}看见你肩上的雨，从柜台下抽出一条干毛巾：「先擦一把。雨天还往外跑，别把水滴进袋子里。」',
+    choices: [
+      { label: '接过毛巾擦干手，再接这一单', result: '手干了，袋子也稳了。{owner}把毛巾收回去：「路上慢点，雨还没停。」', warmth: 2, note: '雨天进店时接过老板递来的毛巾' },
+      { label: '道谢，先把餐箱擦干再装袋', result: '箱盖上的水珠被擦掉。{owner}点头：「这样就对了。」', warmth: 2, note: '雨天先把餐箱擦干再装袋' },
+    ],
+  },
+  {
+    id: 'kitten_draw',
+    stage: 'shop',
+    tag: '店里小插曲',
+    title: '包装袋上画一只小猫',
+    speaker: 'merchant',
+    noteIncludes: '小猫',
+    priority: 90,
+    text: '{owner}把袋子转过来，指着备注：「客人写着，麻烦在包装袋上画一只小猫。你是认真画，还是写一句加油？」',
+    choices: [
+      { label: '认真画一只歪头小猫', result: '你用签字笔画了一只歪头小猫，耳朵有点不对称。{owner}笑出声：「客人看见会高兴的。」', warmth: 3, note: '按备注在包装袋上画了一只歪头小猫' },
+      { label: '写一句暖心加油', result: '你在袋角写下：「今天也辛苦了。」{owner}把袋子递过来：「字比画稳，也好。」', warmth: 2, note: '按备注在包装袋上写了一句暖心加油' },
     ],
   },
   {
