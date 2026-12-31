@@ -35,7 +35,7 @@ export function PhotoPortrait({
   return (
     <div className={`photo fallback ${className ?? ''}`} style={{ width: size, height: h, boxShadow: `inset 0 0 0 1px ${bg}55` }} role="img" aria-label={name}>
       <span>{name.slice(0, 1)}</span>
-      {role && <em>{role}</em>}
+      {role && size >= 100 && <em>{role}</em>}
     </div>
   );
 }

@@ -131,6 +131,8 @@
 }
 .photo.fallback span { font-family: var(--hand); font-size: 42px; }
 .photo.fallback em { display: block; font-style: normal; font-size: 11px; color: #6a5344; padding: 0 8px; }
+.beat-portrait.fallback em { display: none; }
+.beat-portrait.fallback span { font-size: 36px; }
 .rider-pick, .order-cards, .choice-list { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 .rider-pick button, .order-card, .choice-list button, .warm-btn { border: 0; color: inherit; }
 .rider-pick button {
@@ -241,10 +243,17 @@
   .order-slip { top: 112px; left: 104px; right: 12px; width: auto; }
   .beat-head { grid-template-columns: 72px 1fr; justify-items: start; text-align: left; }
   .station-panel .photo, .journal-panel .photo { width: 72px !important; height: 96px !important; }
-  .journey-panel { margin: 12px auto 18px; padding: 14px; max-height: calc(100% - 132px); }
+  .station-panel { max-height: calc(100% - 118px); margin-bottom: 10px; }
+  .rider-pick { gap: 8px; }
+  .rider-pick button { width: 84px; padding: 6px; }
+  .rider-pick .photo { width: 52px !important; height: 70px !important; }
+  .order-card { padding: 10px 12px; }
+  .journey-panel { margin: 12px auto 18px; padding: 14px; max-height: calc(100% - 118px); }
   .journey-panel h2 { font-size: 24px; }
   .beat-stage { inset: 118px 0 0; }
   .beat-portrait { left: 16px; bottom: auto; top: 86px; width: 78px !important; height: 104px !important; }
+  .beat-portrait.fallback em { display: none; }
+  .beat-portrait.fallback span { font-size: 28px; }
   .beat-panel { max-height: 52vh; bottom: 12px; padding: 14px 14px 14px 14px; }
   .beat-copy { padding-top: 4px; }
   .journey-rider-chip { left: 12px; right: 12px; }
