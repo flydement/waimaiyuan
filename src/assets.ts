@@ -8,8 +8,8 @@ export function assetUrl(path: string): string {
 
 export const PHOTO_IDS = [
   'player_a', 'player_b', 'xiaoman', 'daliu', 'azhen', 'laosun', 'laozhou', 'fangdong',
-  'owner_chef', 'owner_auntie', 'owner_barista', 'owner_bbq',
-  'customer_office', 'customer_student', 'customer_mom', 'customer_elder',
+  'owner_chef', 'owner_auntie', 'owner_barista', 'owner_bbq', 'owner_florist', 'owner_pharmacist',
+  'customer_office', 'customer_student', 'customer_mom', 'customer_elder', 'customer_couple',
 ] as const;
 export type PhotoId = typeof PHOTO_IDS[number];
 
@@ -30,12 +30,15 @@ export type SceneId =
   | 'shop_bbq'
   | 'shop_bakery'
   | 'shop_mart'
+  | 'shop_flower'
+  | 'shop_pharmacy'
   | 'community_old'
   | 'community_modern'
   | 'customer_home'
   | 'customer_office'
   | 'customer_dorm'
-  | 'customer_villa';
+  | 'customer_villa'
+  | 'customer_hotel';
 
 export function sceneUrl(id: SceneId): string {
   return assetUrl(`assets/scenes/scene_${id}.webp`);

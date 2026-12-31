@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BUILDING, MERCHANT } from '../engine/data';
+import { journeyBuilding, journeyMerchant } from '../engine/cast';
 import {
   JOURNEY_DAYS, JOURNEY_SAVE, acceptOrder, choose, closeDay, continueBeat, deserializeJourney,
   nextJourneyDay, openStation, riderOf, selectRider, serializeJourney, stageIndex, todayOrders, weekday,
@@ -56,9 +56,9 @@ export function Journey({ initial, onExit }: { initial: JourneyState; onExit: ()
 
       {s.current && s.stage !== 'station' && s.stage !== 'journal' && s.stage !== 'ending' && (
         <aside className="order-slip" aria-label="这一单">
-          <b>{MERCHANT[s.current.merchantId].name}</b>
-          <span>{s.current.dish}</span>
-          <em>{BUILDING[s.current.buildingId].name} {s.current.room} · {s.current.customer}</em>
+          <b>{journeyMerchant(s.current.merchantId).name}</b>
+          <span>{s.current.tag} · {s.current.dish}</span>
+          <em>{journeyBuilding(s.current.buildingId).name} {s.current.room} · {s.current.customer}</em>
           <small>{s.current.note}</small>
         </aside>
       )}
@@ -94,12 +94,15 @@ function sceneLabel(id: string) {
     shop_bbq: '夜市烧烤取餐台',
     shop_bakery: '轻食烘焙吧台',
     shop_mart: '便利店取货区',
+    shop_flower: '街角花店',
+    shop_pharmacy: '24小时药房',
     community_old: '老式居民区',
     community_modern: '现代小区',
     customer_home: '家门口',
     customer_office: '写字楼前台',
     customer_dorm: '宿舍楼门口',
     customer_villa: '洋房入户玄关',
+    customer_hotel: '精品酒店客房',
   } as Record<string, string>)[id] ?? '临江市';
 }
 
@@ -132,10 +135,11 @@ function Station({ s, onRider, onAccept, onStart, onClose }: {
           {s.orders.length > 0 ? (
             <div className="order-cards">
               {s.orders.map((o) => (
-                <button key={o.id} className="order-card" onClick={() => onAccept(o.id)}>
-                  <b>{MERCHANT[o.merchantId].name}</b>
+                <button key={o.id} className={`order-card ${o.kind === 'special' ? 'special' : ''}`} onClick={() => onAccept(o.id)}>
+                  <i className={`order-tag ${o.kind}`}>{o.tag}</i>
+                  <b>{journeyMerchant(o.merchantId).name}</b>
                   <span>{o.dish}</span>
-                  <em>{BUILDING[o.buildingId].name} {o.room} · {o.customer}</em>
+                  <em>{journeyBuilding(o.buildingId).name} {o.room} · {o.customer}</em>
                   <small>{o.note}</small>
                 </button>
               ))}

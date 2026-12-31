@@ -1,15 +1,16 @@
-import { BUILDING, DISTRICT, MERCHANT, WEEKDAYS } from './data';
+import { BUILDING, DISTRICT, WEEKDAYS } from './data';
 import { REGULAR } from './regulars';
 import type { SceneId } from '../assets';
 import {
-  CUSTOMER_SCENES, SHOP_SCENES, buildingsForCustomer, customerPhotoOf, customerRoleLabel,
-  customerSceneOf, merchantsForShop, ownerPhotoOf, ownerRoleLabel, shopSceneOf,
+  FOOD_CUSTOMER_SCENES, FOOD_SHOP_SCENES, buildingsForCustomer, customerPhotoOf, customerRoleLabel,
+  customerSceneOf, journeyBuilding, journeyMerchant, merchantsForShop, ownerPhotoOf, ownerRoleLabel, shopSceneOf,
   type CustomerPhotoId, type CustomerSceneId, type ShopSceneId,
 } from './cast';
+import { ERRAND_STORIES, ERRAND_STORY, HOTEL, type OrderKind, type OrderTag } from './errands';
 import { JOURNEY_EVENT, JOURNEY_EVENTS, type JourneyEvent, type JourneyEventStage } from './content/journeyEvents';
 
-export const JOURNEY_VERSION = 2;
-export const JOURNEY_SAVE = 'waimaiyuan.journey.v2';
+export const JOURNEY_VERSION = 3;
+export const JOURNEY_SAVE = 'waimaiyuan.journey.v3';
 export const JOURNEY_DAYS = 7;
 
 export type Period = 'morning' | 'noon' | 'evening' | 'night';
@@ -33,6 +34,9 @@ export interface JourneyOrder {
   room: string;
   regularId?: string;
   period: Period;
+  kind: OrderKind;
+  tag: OrderTag;
+  storyId?: string;
 }
 
 export interface Choice {
@@ -169,6 +173,7 @@ export function customerScene(buildingId: string): SceneId {
 }
 
 export function communityScene(buildingId: string): SceneId {
+  if (customerSceneOf(buildingId) === 'customer_hotel') return 'customer_hotel';
   const d = BUILDING[buildingId]?.district;
   return d === 'laojie' || d === 'xincun' ? 'community_old' : 'community_modern';
 }
@@ -183,8 +188,8 @@ function bareNote(note: string): string {
 
 function fill(s: JourneyState, text: string): string {
   const o = s.current;
-  const m = o ? MERCHANT[o.merchantId] : null;
-  const b = o ? BUILDING[o.buildingId] : null;
+  const m = o ? journeyMerchant(o.merchantId) : null;
+  const b = o ? journeyBuilding(o.buildingId) : null;
   return text
     .replaceAll('{rider}', riderOf(s).name)
     .replaceAll('{merchant}', m?.name ?? '店里')
@@ -230,39 +235,72 @@ function pickCustomerName(s: JourneyState, buildingId: string, photo: CustomerPh
   if (scene === 'customer_office') return pick(s, [...HOME_NAMES.office]);
   if (scene === 'customer_dorm') return pick(s, [...HOME_NAMES.student]);
   if (scene === 'customer_villa') return pick(s, [...HOME_NAMES.villa]);
+  if (scene === 'customer_hotel') return pick(s, ['周先生', '陈先生', '林先生']);
   return photo === 'customer_elder' ? pick(s, [...HOME_NAMES.elder]) : pick(s, [...HOME_NAMES.mom]);
 }
 
+function foodOrder(s: JourneyState, period: Period, shop: ShopSceneId, home: CustomerSceneId, idx: number): JourneyOrder {
+  const shops = merchantsForShop(shop);
+  const m = pick(s, shops.length ? shops : merchantsForShop('shop_noodle'));
+  const homes = buildingsForCustomer(home);
+  const b = pick(s, homes.length ? homes : Object.values(BUILDING));
+  const reg = Object.values(REGULAR).find((r) => r.building === b.id);
+  const regularId = reg && rand(s) < 0.4 ? reg.id : undefined;
+  const elderHint = !regularId && customerSceneOf(b.id) === 'customer_home' && rand(s) < 0.35;
+  const photo = customerPhotoOf(b.id, regularId, elderHint);
+  return {
+    id: `d${s.day}-${period}-${idx}-${Math.floor(rand(s) * 999)}`,
+    merchantId: m.id,
+    buildingId: b.id,
+    dish: regularId ? REGULAR[regularId].order : pick(s, m.dishes),
+    note: pick(s, NOTES),
+    customer: regularId ? REGULAR[regularId].name : pickCustomerName(s, b.id, photo),
+    customerPhotoId: photo,
+    room: `${1 + Math.floor(rand(s) * Math.max(1, b.floors))}0${1 + Math.floor(rand(s) * 6)}`,
+    regularId,
+    period,
+    kind: 'food',
+    tag: '热饭外送',
+  };
+}
+
+function specialOrder(s: JourneyState, period: Period, storyId: string, idx: number): JourneyOrder {
+  const story = ERRAND_STORY[storyId];
+  const scene = pick(s, story.destScenes);
+  const homes = buildingsForCustomer(scene);
+  const b = pick(s, homes.length ? homes : [HOTEL]);
+  const photo = story.customerPhoto ?? (story.id === 'cake' ? 'customer_elder' : customerPhotoOf(b.id, undefined, story.id === 'cake'));
+  return {
+    id: `d${s.day}-${period}-s${idx}-${Math.floor(rand(s) * 999)}`,
+    merchantId: story.merchantId,
+    buildingId: b.id,
+    dish: story.item,
+    note: story.note,
+    customer: pick(s, story.customerNames),
+    customerPhotoId: photo,
+    room: `${1 + Math.floor(rand(s) * Math.max(1, b.floors))}0${1 + Math.floor(rand(s) * 6)}`,
+    period,
+    kind: 'special',
+    tag: story.tag,
+    storyId: story.id,
+  };
+}
+
 export function rollOrders(s: JourneyState, period: Period): JourneyOrder[] {
-  const shopPicks = shuffle(s, [...SHOP_SCENES]).slice(0, 3) as ShopSceneId[];
-  let homePicks = shuffle(s, [...CUSTOMER_SCENES]).slice(0, 3) as CustomerSceneId[];
-  if (!homePicks.some((x) => x === 'customer_home' || x === 'customer_villa')) {
-    homePicks = [...homePicks.slice(0, 2), rand(s) < 0.5 ? 'customer_home' : 'customer_villa'];
+  const specialCount = s.day === 1 && period === 'noon' ? 2 : (rand(s) < 0.5 ? 1 : 2);
+  const storyPool = shuffle(s, ERRAND_STORIES.map((x) => x.id));
+  if (s.day === 1 && period === 'noon') {
+    storyPool.sort((a, b) => Number(b === 'flower' || b === 'privacy') - Number(a === 'flower' || a === 'privacy'));
   }
-  const out: JourneyOrder[] = [];
-  for (let i = 0; i < 3; i++) {
-    const shops = merchantsForShop(shopPicks[i]);
-    const m = pick(s, shops.length ? shops : merchantsForShop('shop_noodle'));
-    const homes = buildingsForCustomer(homePicks[i]);
-    const b = pick(s, homes.length ? homes : Object.values(BUILDING));
-    const reg = Object.values(REGULAR).find((r) => r.building === b.id);
-    const regularId = reg && rand(s) < 0.4 ? reg.id : undefined;
-    const elderHint = !regularId && customerSceneOf(b.id) === 'customer_home' && rand(s) < 0.35;
-    const photo = customerPhotoOf(b.id, regularId, elderHint);
-    out.push({
-      id: `d${s.day}-${period}-${i}-${Math.floor(rand(s) * 999)}`,
-      merchantId: m.id,
-      buildingId: b.id,
-      dish: regularId ? REGULAR[regularId].order : pick(s, m.dishes),
-      note: pick(s, NOTES),
-      customer: regularId ? REGULAR[regularId].name : pickCustomerName(s, b.id, photo),
-      customerPhotoId: photo,
-      room: `${1 + Math.floor(rand(s) * Math.max(1, b.floors))}0${1 + Math.floor(rand(s) * 6)}`,
-      regularId,
-      period,
-    });
+  const specials = storyPool.slice(0, specialCount).map((id, i) => specialOrder(s, period, id, i));
+  const foodCount = 3 - specials.length;
+  const shopPicks = shuffle(s, [...FOOD_SHOP_SCENES]).slice(0, foodCount) as ShopSceneId[];
+  let homePicks = shuffle(s, [...FOOD_CUSTOMER_SCENES]).slice(0, foodCount) as CustomerSceneId[];
+  if (homePicks.length && !homePicks.some((x) => x === 'customer_home' || x === 'customer_villa') && !specials.some((o) => ['customer_home', 'customer_villa'].includes(customerSceneOf(o.buildingId)))) {
+    homePicks = [...homePicks.slice(0, Math.max(0, homePicks.length - 1)), rand(s) < 0.5 ? 'customer_home' : 'customer_villa'];
   }
-  return out;
+  const foods = shopPicks.map((shop, i) => foodOrder(s, period, shop, homePicks[i] ?? 'customer_home', i));
+  return shuffle(s, [...specials, ...foods]);
 }
 
 export function openStation(s: JourneyState, period: Period = s.period === 'morning' ? 'noon' : s.period): JourneyState {
@@ -313,8 +351,8 @@ function streetBeat(s: JourneyState): Beat {
     speakerRole: r.role,
     title: evening ? '傍晚的骑楼街' : '午后的林荫道',
     text: evening
-      ? `霓虹刚亮起来，路面还留着白天的热。${MERCHANT[s.current!.merchantId].name} 的方向飘来油烟和糖水香。这一段路，你想怎么走？`
-      : `树影一块一块落在车把上。老街不宽，却处处是声音：锅铲、单车铃、有人在楼上喊吃饭。去 ${MERCHANT[s.current!.merchantId].name} 的路上，你遇见一件小事。`,
+      ? `霓虹刚亮起来，路面还留着白天的热。${journeyMerchant(s.current!.merchantId).name} 就在前面。这一段路，你想怎么走？`
+      : `树影一块一块落在车把上。老街不宽，却处处是声音。去 ${journeyMerchant(s.current!.merchantId).name} 取这一单，路上也许会遇见一件小事。`,
     choices: evening
       ? [
         { label: '沿霓虹慢慢骑，看看夜市摊', result: '蒸汽从锅边升起。你把车速放慢，风里有烤串和雨后的味道。', warmth: 1, note: '傍晚多看了一眼夜市' },
@@ -387,9 +425,10 @@ function shopTalk(scene: ShopSceneId, owner: string, dish: string, note: string)
 }
 
 function shopBeat(s: JourneyState): Beat {
-  const m = MERCHANT[s.current!.merchantId];
+  const m = journeyMerchant(s.current!.merchantId);
   const scene = shopSceneOf(m.id);
-  const talk = shopTalk(scene, m.owner.name, s.current!.dish, bareNote(s.current!.note));
+  const story = s.current!.storyId ? ERRAND_STORY[s.current!.storyId] : null;
+  const talk = story ? story.shop : shopTalk(scene, m.owner.name, s.current!.dish, bareNote(s.current!.note));
   const photo = ownerPhotoOf(m.id);
   return {
     stage: 'shop',
@@ -406,19 +445,23 @@ function shopBeat(s: JourneyState): Beat {
 }
 
 function communityBeat(s: JourneyState): Beat {
-  const b = BUILDING[s.current!.buildingId];
+  const b = journeyBuilding(s.current!.buildingId);
+  const hotel = b.id === HOTEL.id;
   const old = communityScene(b.id) === 'community_old';
   const r = riderOf(s);
+  const item = s.current!.kind === 'special' ? s.current!.dish : '餐';
   return {
     stage: 'community',
     scene: communityScene(b.id),
     speakerId: r.photoId,
     speakerName: r.name,
     speakerRole: r.role,
-    title: old ? '老小区的树影' : '现代小区的中庭',
-    text: old
-      ? `${b.name} 的巷口晾着衣服。门牌有的新、有的旧。你放慢脚步，怕箱子磕到花盆。备注还在眼前：${s.current!.note}`
-      : `${b.name} 的门禁亮着。中庭很安静，只有喷泉和远处电梯的声音。你要找到 ${s.current!.room}。`,
+    title: hotel ? '酒店大堂' : old ? '老小区的树影' : '现代小区的中庭',
+    text: hotel
+      ? `${b.name} 的大堂很安静。前台的灯是暖的，你要把${item}送到 ${s.current!.room}。备注还在眼前：${s.current!.note}`
+      : old
+        ? `${b.name} 的巷口晾着衣服。门牌有的新、有的旧。你放慢脚步，怕箱子磕到花盆。备注还在眼前：${s.current!.note}`
+        : `${b.name} 的门禁亮着。中庭很安静，只有喷泉和远处电梯的声音。你要找到 ${s.current!.room}。`,
     choices: old
       ? [
         { label: '跟路过的街坊问一声楼栋', result: '对方抬手指了指：「再往里，左手那栋。」你道了谢。', warmth: 1, note: '向街坊问了路' },
@@ -428,7 +471,7 @@ function communityBeat(s: JourneyState): Beat {
       : [
         { label: '在门岗登记，跟保安打个招呼', result: '保安看了眼单号，抬杆放行。「电梯在右手。」', warmth: 1, note: '在门岗登了记' },
         { label: '等电梯，顺便整理一下餐袋', result: '电梯镜面里，你看见自己把袋子又扶正了一次。', warmth: 1, note: '等电梯时整理了餐袋' },
-        { label: '走消防通道，给电梯让给老人', result: '楼道灯一盏盏亮。你出了汗，餐还是热的。', warmth: 2, note: '把电梯让给了老人' },
+        { label: hotel ? '跟前台核对房号再上楼' : '走消防通道，给电梯让给老人', result: hotel ? '前台看了眼房号，抬手指向电梯：「十二层右转。」' : '楼道灯一盏盏亮。你出了汗，东西还是稳的。', warmth: 2, note: hotel ? '在酒店前台核对了房号' : '把电梯让给了老人' },
       ],
     ...riderBeatBase(s),
   };
@@ -436,8 +479,16 @@ function communityBeat(s: JourneyState): Beat {
 
 function customerTalk(s: JourneyState): { title: string; text: string; choices: Choice[] } {
   const o = s.current!;
+  const story = o.storyId ? ERRAND_STORY[o.storyId] : null;
+  if (story) {
+    return {
+      title: story.home.title,
+      text: story.home.text.replaceAll('{customer}', o.customer),
+      choices: story.home.choices.map((c) => ({ ...c, result: c.result.replaceAll('{customer}', o.customer) })),
+    };
+  }
   const scene = customerSceneOf(o.buildingId);
-  const place = `${BUILDING[o.buildingId].name} ${o.room}`;
+  const place = `${journeyBuilding(o.buildingId).name} ${o.room}`;
   const regular = o.regularId ? REGULAR[o.regularId] : null;
   if (regular) {
     return {
@@ -535,6 +586,7 @@ function eventMatches(s: JourneyState, ev: JourneyEvent, stage: JourneyEventStag
 export function pickJourneyEvent(s: JourneyState, stage: JourneyEventStage): JourneyEvent | null {
   const pool = JOURNEY_EVENTS.filter((ev) => eventMatches(s, ev, stage));
   if (!pool.length) return null;
+  if (s.current?.kind === 'special' && stage === 'home') return null;
   const homeScene = s.current ? customerSceneOf(s.current.buildingId) : null;
   if (stage === 'home' && (homeScene === 'customer_home' || homeScene === 'customer_villa') && s.delivered < 4 && !s.usedEvents.includes('shower')) {
     const shower = pool.find((ev) => ev.id === 'shower');
@@ -549,7 +601,7 @@ export function pickJourneyEvent(s: JourneyState, stage: JourneyEventStage): Jou
 
 function eventBeat(s: JourneyState, ev: JourneyEvent): Beat {
   const o = s.current!;
-  const m = MERCHANT[o.merchantId];
+  const m = journeyMerchant(o.merchantId);
   const r = riderOf(s);
   const speakerIsOwner = ev.speaker === 'merchant';
   const speakerIsCustomer = ev.speaker === 'customer';
@@ -601,7 +653,7 @@ function enterShop(s: JourneyState) {
   const extra = maybeEventBeat(s, 'shop');
   if (extra) beats.push(extra);
   setBeats(s, beats);
-  const name = MERCHANT[s.current!.merchantId].name;
+  const name = journeyMerchant(s.current!.merchantId).name;
   if (!s.shops.includes(name)) s.shops.push(name);
 }
 
@@ -635,7 +687,7 @@ function finishDelivery(s: JourneyState): JourneyState {
   const o = s.current!;
   s.delivered++;
   if (o.regularId && !s.met.includes(o.regularId)) s.met.push(o.regularId);
-  if (!s.homes.includes(BUILDING[o.buildingId].name)) s.homes.push(BUILDING[o.buildingId].name);
+  if (!s.homes.includes(journeyBuilding(o.buildingId).name)) s.homes.push(journeyBuilding(o.buildingId).name);
   s.current = null;
   s.stage = 'station';
   s.beatQueue = [];
@@ -667,8 +719,8 @@ export function choose(s: JourneyState, idx: number): JourneyState {
   if (n.current && c.note) {
     n.today.push({
       day: n.day, orderId: n.current.id,
-      merchant: MERCHANT[n.current.merchantId].name,
-      building: BUILDING[n.current.buildingId].name,
+      merchant: journeyMerchant(n.current.merchantId).name,
+      building: journeyBuilding(n.current.buildingId).name,
       dish: n.current.dish, rider: riderOf(n).name,
       moment: c.note, warmth: c.warmth ?? 0,
     });

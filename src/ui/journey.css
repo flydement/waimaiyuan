@@ -217,6 +217,18 @@
 .order-card:hover, .choice-list button:hover, .rider-pick button:hover { background: #fff1d6; }
 .order-card b { font-size: 15px; color: #3a2a22; }
 .order-card em, .order-card small { color: #6a5344; font-style: normal; }
+.order-card.special { border-color: rgba(201, 132, 42, 0.45); background: #fff6e8; }
+.order-tag {
+  justify-self: start;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-style: normal;
+  letter-spacing: 0.06em;
+  background: #efe3cf;
+  color: #6a5344;
+}
+.order-tag.special { background: #c9842a; color: #fff8f0; }
 .choice-list { flex-direction: column; }
 .choice-list button {
   text-align: left;

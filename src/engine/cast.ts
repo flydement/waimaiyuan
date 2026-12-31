@@ -1,18 +1,21 @@
 import { BUILDING, DISTRICT, MERCHANT, MERCHANTS } from './data';
+import { HOTEL, SPECIAL_MERCHANT, SPECIAL_MERCHANTS } from './errands';
 import { REGULAR } from './regulars';
-import type { BuildingDef, DistrictId } from './types';
+import type { BuildingDef, DistrictId, MerchantDef } from './types';
 
-export const SHOP_SCENES = ['shop_noodle', 'shop_tea', 'shop_bbq', 'shop_bakery', 'shop_mart'] as const;
-export const CUSTOMER_SCENES = ['customer_home', 'customer_office', 'customer_dorm', 'customer_villa'] as const;
+export const SHOP_SCENES = ['shop_noodle', 'shop_tea', 'shop_bbq', 'shop_bakery', 'shop_mart', 'shop_flower', 'shop_pharmacy'] as const;
+export const FOOD_SHOP_SCENES = ['shop_noodle', 'shop_tea', 'shop_bbq', 'shop_bakery', 'shop_mart'] as const;
+export const CUSTOMER_SCENES = ['customer_home', 'customer_office', 'customer_dorm', 'customer_villa', 'customer_hotel'] as const;
+export const FOOD_CUSTOMER_SCENES = ['customer_home', 'customer_office', 'customer_dorm', 'customer_villa'] as const;
 export type ShopSceneId = typeof SHOP_SCENES[number];
 export type CustomerSceneId = typeof CUSTOMER_SCENES[number];
 
-export const OWNER_PHOTOS = ['owner_chef', 'owner_auntie', 'owner_barista', 'owner_bbq'] as const;
-export const CUSTOMER_PHOTOS = ['customer_office', 'customer_student', 'customer_mom', 'customer_elder'] as const;
+export const OWNER_PHOTOS = ['owner_chef', 'owner_auntie', 'owner_barista', 'owner_bbq', 'owner_florist', 'owner_pharmacist'] as const;
+export const CUSTOMER_PHOTOS = ['customer_office', 'customer_student', 'customer_mom', 'customer_elder', 'customer_couple'] as const;
 export type OwnerPhotoId = typeof OWNER_PHOTOS[number];
 export type CustomerPhotoId = typeof CUSTOMER_PHOTOS[number];
 
-/** 20 家店精准落到 5 种取餐场景 */
+/** 餐饮店落到原有 5 种取餐场景，花店和药房另开场景 */
 export const MERCHANT_SHOP_SCENE: Record<string, ShopSceneId> = {
   m_changfen: 'shop_noodle',
   m_shaola: 'shop_noodle',
@@ -34,9 +37,11 @@ export const MERCHANT_SHOP_SCENE: Record<string, ShopSceneId> = {
   m_cake: 'shop_bakery',
   m_guoqie: 'shop_mart',
   m_xiaomai: 'shop_mart',
+  m_flower: 'shop_flower',
+  m_pharmacy: 'shop_pharmacy',
 };
 
-/** 老板立绘：大厨 / 老板娘 / 年轻女店主 / 烧烤便利店男店主 */
+/** 老板立绘：大厨 / 老板娘 / 年轻女店主 / 烧烤便利店男店主 / 花店 / 药师 */
 export const MERCHANT_OWNER_PHOTO: Record<string, OwnerPhotoId> = {
   m_changfen: 'owner_chef',
   m_shaola: 'owner_chef',
@@ -58,9 +63,11 @@ export const MERCHANT_OWNER_PHOTO: Record<string, OwnerPhotoId> = {
   m_xuezhang: 'owner_bbq',
   m_zhachuan: 'owner_bbq',
   m_lengmian: 'owner_bbq',
+  m_flower: 'owner_florist',
+  m_pharmacy: 'owner_pharmacist',
 };
 
-/** 25 栋楼落到 4 种客户场景 */
+/** 楼栋落到客户场景，酒店单独成景 */
 export const BUILDING_CUSTOMER_SCENE: Record<string, CustomerSceneId> = {
   lj_enning: 'customer_home',
   lj_changshou: 'customer_home',
@@ -87,6 +94,7 @@ export const BUILDING_CUSTOMER_SCENE: Record<string, CustomerSceneId> = {
   ch_1: 'customer_villa',
   ch_3: 'customer_villa',
   ch_12: 'customer_villa',
+  ht_bay: 'customer_hotel',
 };
 
 export const REGULAR_CUSTOMER_PHOTO: Record<string, CustomerPhotoId> = {
@@ -104,9 +112,18 @@ export const REGULAR_CUSTOMER_PHOTO: Record<string, CustomerPhotoId> = {
   r_singer: 'customer_student',
 };
 
+const ALL_MERCHANTS = [...MERCHANTS, ...SPECIAL_MERCHANTS];
 const OWNER_ID_PHOTO: Record<string, OwnerPhotoId> = Object.fromEntries(
-  MERCHANTS.map((m) => [m.owner.id, MERCHANT_OWNER_PHOTO[m.id]]),
+  ALL_MERCHANTS.map((m) => [m.owner.id, MERCHANT_OWNER_PHOTO[m.id]]),
 );
+
+export function journeyMerchant(id: string): MerchantDef {
+  return MERCHANT[id] ?? SPECIAL_MERCHANT[id];
+}
+
+export function journeyBuilding(id: string): BuildingDef {
+  return BUILDING[id] ?? (id === HOTEL.id ? HOTEL : BUILDING.lj_enning);
+}
 
 export function shopSceneOf(merchantId: string): ShopSceneId {
   return MERCHANT_SHOP_SCENE[merchantId] ?? 'shop_noodle';
@@ -126,6 +143,7 @@ export function customerPhotoOf(buildingId: string, regularId?: string, elderHin
   if (scene === 'customer_office') return 'customer_office';
   if (scene === 'customer_dorm') return 'customer_student';
   if (scene === 'customer_villa') return 'customer_mom';
+  if (scene === 'customer_hotel') return 'customer_couple';
   return elderHint ? 'customer_elder' : 'customer_mom';
 }
 
@@ -138,10 +156,11 @@ export function resolvePhotoId(id: string): string | null {
 }
 
 export function merchantsForShop(scene: ShopSceneId) {
-  return MERCHANTS.filter((m) => shopSceneOf(m.id) === scene);
+  return ALL_MERCHANTS.filter((m) => shopSceneOf(m.id) === scene);
 }
 
 export function buildingsForCustomer(scene: CustomerSceneId): BuildingDef[] {
+  if (scene === 'customer_hotel') return [HOTEL];
   return Object.values(BUILDING).filter((b) => customerSceneOf(b.id) === scene);
 }
 
@@ -150,12 +169,13 @@ export function districtName(id: DistrictId): string {
 }
 
 export function ownerRoleLabel(merchantId: string): string {
-  const m = MERCHANT[merchantId];
+  const m = journeyMerchant(merchantId);
   return `${m.owner.name} · ${m.name}`;
 }
 
 export function customerRoleLabel(customer: string, buildingId: string): string {
-  const b = BUILDING[buildingId];
+  const b = journeyBuilding(buildingId);
+  if (buildingId === HOTEL.id) return `${customer} · ${HOTEL.name}`;
   return `${customer} · ${DISTRICT[b.district].name}`;
 }
 
