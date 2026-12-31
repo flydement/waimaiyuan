@@ -1,9 +1,13 @@
 // 8-bit 小音效：WebAudio 方波，无素材文件
 let ctx: AudioContext | null = null;
-let muted = localStorage.getItem('waimaiyuan.mute') === '1';
+let muted = false;
+try { muted = localStorage.getItem('waimaiyuan.mute') === '1'; } catch { /* 无痕模式读不到就算了 */ }
 
 export function isMuted() { return muted; }
-export function setMuted(m: boolean) { muted = m; localStorage.setItem('waimaiyuan.mute', m ? '1' : '0'); }
+export function setMuted(m: boolean) {
+  muted = m;
+  try { localStorage.setItem('waimaiyuan.mute', m ? '1' : '0'); } catch { /* 存不下就算了 */ }
+}
 
 function tone(freq: number, at: number, dur: number, type: OscillatorType = 'square', vol = 0.06) {
   if (!ctx) return;

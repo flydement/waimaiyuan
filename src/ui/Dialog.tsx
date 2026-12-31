@@ -9,12 +9,12 @@ const CAT = { comedy: '喜剧', trouble: '麻烦', choice: '选择', warm: '温�
 const GEAR_NAME: Record<string, string> = { rain: '雨衣雨鞋', helmet: '3C 头盔', box4: '保温箱', box5: '大容量箱' };
 const TRAIT_NAME: Record<string, string> = { veteran: '老江湖', sweet: '嘴甜', hasty: '急性子', honest: '老实', tough: '体力好', lost: '路痴', student: '学生', local: '本地通', gentle: '好脾气' };
 
-export function useTypewriter(text: string, speed = 28): [string, boolean, () => void] {
+export function useTypewriter(text: string, speed = 18): [string, boolean, () => void] {
   const [n, setN] = useState(0);
   useEffect(() => { setN(0); }, [text]);
   useEffect(() => {
     if (n >= text.length) return;
-    const id = setTimeout(() => setN((v) => Math.min(text.length, v + 2)), speed);
+    const id = setTimeout(() => setN((v) => Math.min(text.length, v + 3)), speed);
     return () => clearTimeout(id);
   }, [n, text, speed]);
   return [text.slice(0, n), n >= text.length, () => setN(text.length)];
@@ -70,7 +70,8 @@ export function Dialog({ s, p, onHold, onDone }: { s: GameState; p: PendingEvent
           <span className={`stamp ${card.category}`}>{CAT[card.category]}</span>
           {where && <div className="where">📍 {where}</div>}
           <h2>{card.title}</h2>
-          <div className="text">{shown}{!done && <span style={{ opacity: 0.4 }}>▍</span>}</div>
+          <div className="text">{shown}{!done && <span className="caret">▍</span>}</div>
+          {!done && <div className="skip-hint">点一下跳过打字</div>}
           {!res && done && (
             <div className="opts">
               {card.options.map((o, i) => {

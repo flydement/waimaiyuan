@@ -4,7 +4,7 @@ import type { EventCard } from '../types';
 export const SYSTEM: Record<string, EventCard> = {
   sys_intro: {
     id: 'sys_intro', trigger: 'morning', category: 'warm', title: '钥匙交给你', speaker: 'laozhou', emotion: 'happy',
-    text: '老周把一串钥匙拍在桌上：「{player}，老街这个站以后归你管了。三周交三次房租，交得上就是你的。」他指了指墙上的屏幕：「订单来了点一下，再点个骑手，就派出去了。」',
+    text: '老周把一串钥匙拍在桌上：「{player}，老街这个站以后归你管了。三周交三次房租，交得上就是你的。」他指了指墙上的屏幕：「订单来了先点一下，再点推荐的人。想自己挑，就先点骑手。」',
     options: [
       { label: '我会好好干', result: '老周点点头，给你倒了杯茶：「先跟小满一起跑，别急着招人。」', emotion: 'happy', effects: { teamMood: 3 } },
       { label: '房租多少来着？', result: '「第一周 700，第二周 1300，第三周 1900。」老周笑了，「怕了？怕就对了。」', emotion: 'neutral' },

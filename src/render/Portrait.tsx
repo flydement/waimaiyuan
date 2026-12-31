@@ -5,9 +5,9 @@ import { shade } from './pixel';
 
 const INK = '#2B2420';
 
-interface Props { spec: PortraitSpec; emotion?: Emotion; size?: number; seed?: number; className?: string; title?: string }
+interface Props { spec: PortraitSpec; emotion?: Emotion; size?: number; seed?: number; className?: string; title?: string; lite?: boolean }
 
-function PortraitImpl({ spec, emotion = 'neutral', size = 120, seed = 3, className, title }: Props) {
+function PortraitImpl({ spec, emotion = 'neutral', size = 120, seed = 3, className, title, lite }: Props) {
   const uid = useId().replace(/:/g, '');
   const fSketch = `sk${uid}`, fWash = `wa${uid}`, fPaper = `pa${uid}`, clip = `cl${uid}`;
   const kid = spec.age === 'kid';
@@ -52,17 +52,17 @@ function PortraitImpl({ spec, emotion = 'neutral', size = 120, seed = 3, classNa
       </defs>
       <g clipPath={`url(#${clip})`}>
         {/* 水彩底 */}
-        <g filter={`url(#${fWash})`} opacity="0.95">
+        <g filter={lite ? undefined : `url(#${fWash})`} opacity="0.95">
           <ellipse cx="60" cy="74" rx="52" ry="58" fill={spec.bg} />
           <ellipse cx="38" cy="44" rx="20" ry="16" fill={shade(spec.bg, -0.06)} opacity="0.7" />
           <ellipse cx="88" cy="104" rx="22" ry="18" fill={shade(spec.bg, -0.08)} opacity="0.6" />
         </g>
 
         {/* 后发 */}
-        <g filter={`url(#${fWash})`}>{backHair(spec.hair, hat, cx, cy, RX, RY, hair)}</g>
+        <g filter={lite ? undefined : `url(#${fWash})`}>{backHair(spec.hair, hat, cx, cy, RX, RY, hair)}</g>
 
         {/* 身体 */}
-        <g filter={`url(#${fSketch})`}>
+        <g filter={lite ? undefined : `url(#${fSketch})`}>
           {body(spec, cx, cy, RY, kid)}
           <rect x={cx - 8} y={cy + RY - 4} width="16" height="16" fill={skinSh} stroke={INK} strokeWidth="2" />
           {/* 耳朵 */}
@@ -80,7 +80,7 @@ function PortraitImpl({ spec, emotion = 'neutral', size = 120, seed = 3, classNa
         </g>
 
         {/* 五官 */}
-        <g filter={`url(#${fSketch})`} stroke={INK} strokeLinecap="round" strokeLinejoin="round" fill="none">
+        <g filter={lite ? undefined : `url(#${fSketch})`} stroke={INK} strokeLinecap="round" strokeLinejoin="round" fill="none">
           {eyes(spec, emotion, cx, eyeY, eyeDX)}
           {brows(emotion, cx, browY, eyeDX, shade(hair === '#E4E0D8' ? '#9A9590' : hair, -0.2), old)}
           <path d={`M${cx + 1} ${eyeY + 4} q-3 5 0 6`} strokeWidth="1.6" />
@@ -90,7 +90,7 @@ function PortraitImpl({ spec, emotion = 'neutral', size = 120, seed = 3, classNa
         </g>
 
         {/* 前发 / 帽子 */}
-        <g filter={`url(#${fSketch})`}>
+        <g filter={lite ? undefined : `url(#${fSketch})`}>
           {!hat || hat === 'band' ? frontHair(spec.hair, cx, cy, RX, RY, hair, hairSh) : null}
           {hat && hatShape(hat, spec.hatColor ?? '#F2B63D', cx, top, RX, RY, hair, hairSh, spec.hair)}
         </g>
@@ -100,7 +100,7 @@ function PortraitImpl({ spec, emotion = 'neutral', size = 120, seed = 3, classNa
           {[0, 1, 2, 3, 4, 5].map((i) => <line key={i} x1={86 + i * 4} y1={112} x2={96 + i * 4} y2={100} />)}
           {[0, 1, 2].map((i) => <line key={`h${i}`} x1={cx + RX - 6 + i * 3} y1={cy + RY * 0.5} x2={cx + RX - 1 + i * 3} y2={cy + RY * 0.2} />)}
         </g>
-        <rect x="0" y="0" width="120" height="140" fill="#F3EAD7" opacity="0.001" filter={`url(#${fPaper})`} />
+        {!lite && <rect x="0" y="0" width="120" height="140" fill="#F3EAD7" opacity="0.001" filter={`url(#${fPaper})`} />}
       </g>
     </svg>
   );
