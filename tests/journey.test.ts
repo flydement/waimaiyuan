@@ -11,10 +11,10 @@ import { ERRAND_STORIES, HOTEL, HOSPITAL, BAR, PARK, SPECIAL_MERCHANTS } from '.
 import { JOURNEY_EVENTS } from '../src/engine/content/journeyEvents';
 import { MERCHANT_TALK } from '../src/engine/content/merchantTalks';
 import { REGULAR_ARC } from '../src/engine/content/regularArcs';
-import { UPGRADE } from '../src/engine/progress';
+import { DISTANCE, UPGRADE, nextStreak, pickEnding, streakTip, wishMet } from '../src/engine/progress';
 import {
   acceptOrder, buyUpgrade, canBuyUpgrade, choose, closeDay, continueBeat, currentWeather, customerScene, deserializeJourney,
-  nameFitsPhoto, newJourney, nextJourneyDay, openStation, orderCustomerScene, orderShopScene, riderMaxStamina, riderTired,
+  nameFitsPhoto, newJourney, nextJourneyDay, openStation, orderCustomerScene, orderDistance, orderPay, orderShopScene, orderWishMet, riderMaxStamina, riderTired,
   serializeJourney, shopScene, todayOrders,
   type JourneyState,
 } from '../src/engine/journey';
@@ -544,5 +544,107 @@ describe('玩法：评价、体力、添置、小目标与结局', () => {
     expect(t.orders[0].quality).toBe(100);
     const u = acceptOrder(t, t.orders[0].id);
     expect(u.stage).toBe('street');
+  });
+});
+
+describe('玩法：心意、远近、连续五星与熟客回头', () => {
+  it('每单都有心意，并且和备注不打架', () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      let s = newJourney(seed, '阿远', 'a');
+      for (const period of ['noon', 'evening'] as const) {
+        s = openStation(s, period);
+        for (const o of s.orders) {
+          expect(o.wish, o.id).toBeTruthy();
+          if (o.kind === 'food' && o.note.includes('不着急') && !o.regularId) expect(o.wish).not.toBe('fast');
+          if (o.kind === 'food' && o.note.includes('放门口') && !o.regularId) expect(o.wish).not.toBe('warm');
+        }
+      }
+    }
+  });
+
+  it('心意达成会多给小费，没达成会说明原因', () => {
+    const base = playUntil(acceptOrder(openStation(newJourney(7, '阿远', 'a'), 'noon'), openStation(newJourney(7, '阿远', 'a'), 'noon').orders[0].id), 'home');
+    const at = (care: number) => choose({ ...base, current: { ...base.current!, wish: 'steady', care, spilled: false, quality: 95 } }, 0);
+    const hit = at(4);
+    const miss = at(-9);
+    expect(hit.lastRating?.wish).toBe(true);
+    expect(hit.wishes).toBe(1);
+    expect(hit.pendingResult).toContain('达成');
+    expect(miss.lastRating?.wish).toBe(false);
+    expect(miss.wishes).toBe(0);
+    expect(miss.pendingResult).toContain('没赶上');
+    expect(hit.warmth).toBe(miss.warmth + 2);
+    expect(hit.money).toBeGreaterThan(miss.money);
+    expect(wishMet('steady', { quality: 100, care: 5, spilled: true, warmth: 20 })).toBe(false);
+  });
+
+  it('越远配送费越高、出发时状态越低，电动车能抹平', () => {
+    let far = false;
+    for (let seed = 1; seed <= 40 && !far; seed++) {
+      const s = openStation(newJourney(seed, '阿远', 'a'), 'noon');
+      const o = s.orders.find((x) => orderDistance(x) === 'far');
+      if (!o) continue;
+      far = true;
+      expect(orderPay(o)).toBe((o.kind === 'special' ? 12 : 6) + DISTANCE.far.pay);
+      expect(acceptOrder(s, o.id).current!.quality).toBeLessThan(100);
+      expect(acceptOrder({ ...s, upgrades: ['ebike'] }, o.id).current!.quality).toBe(100);
+    }
+    expect(far).toBe(true);
+  });
+
+  it('连续五星越多小费越多，四星不断，三星重来', () => {
+    expect(nextStreak(3, 5)).toBe(4);
+    expect(nextStreak(3, 4)).toBe(3);
+    expect(nextStreak(3, 3)).toBe(0);
+    expect([1, 2, 3, 9].map((n) => streakTip(n, 5))).toEqual([0, 1, 2, 4]);
+    expect(streakTip(5, 4)).toBe(0);
+  });
+
+  it('清晨预报的天气，开工后不会变', () => {
+    for (let seed = 1; seed <= 30; seed++) {
+      let s = newJourney(seed, '阿远', 'a');
+      s = nextJourneyDay(closeDay(s));
+      const { weatherNoon, weatherEvening } = s;
+      s = openStation(s, 'noon');
+      while (s.period === 'noon') s = finishOrder(acceptOrder(s, s.orders[0].id));
+      expect([s.weatherNoon, s.weatherEvening]).toEqual([weatherNoon, weatherEvening]);
+    }
+  });
+
+  it('熟客目标当天一定有熟客单；同一天不重复来单，三段讲完不再重复', () => {
+    for (let seed = 1; seed <= 25; seed++) {
+      const g = newJourney(seed, '阿远', 'a');
+      g.goal = { id: 'regular', done: false };
+      expect(openStation(g, 'noon').orders.some((o) => o.regularId), `seed ${seed}`).toBe(true);
+      let s = newJourney(seed, '阿远', 'a');
+      while (s.stage !== 'ending') {
+        s = openStation(s, 'noon');
+        while (s.orders.length) s = finishOrder(acceptOrder(s, s.orders[0].id));
+        expect(new Set(s.todayStats.regularIds).size).toBe(s.todayStats.regularIds.length);
+        s = nextJourneyDay(closeDay(s));
+      }
+      for (const v of Object.values(s.regularVisits)) expect(v).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it('大多数单的心意都达成，会走到「懂得每一扇门」', () => {
+    const x = { avgStars: 4.8, delivered: 20, warmth: 100, familiarRegulars: 0, upgrades: 7, money: 500 };
+    expect(pickEnding({ ...x, wishes: 16 }).id).toBe('understood');
+    expect(pickEnding({ ...x, wishes: 5 }).id).toBe('five_star');
+  });
+
+  it('更新前的存档，没有心意的单也能送完', () => {
+    const old = JSON.parse(serializeJourney(openStation(newJourney(21, '阿远', 'a'), 'noon')));
+    for (const k of ['seenEvents', 'streak', 'bestStreak', 'wishes']) delete old[k];
+    delete old.todayStats.wishes;
+    delete old.todayStats.regularIds;
+    for (const o of old.orders) { delete o.wish; delete o.warmth; }
+    let s = deserializeJourney(JSON.stringify(old))!;
+    s = playUntil(acceptOrder(s, s.orders[0].id), 'home');
+    expect(orderWishMet(s.current!)).toBe(false);
+    s = finishOrder(s);
+    expect(s.delivered).toBe(1);
+    expect(s.streak).toBeGreaterThanOrEqual(0);
+    expect(Number.isFinite(s.money) && Number.isFinite(s.warmth)).toBe(true);
   });
 });

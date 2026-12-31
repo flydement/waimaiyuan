@@ -38,7 +38,7 @@ export interface UpgradeDef {
   flavor: string;
 }
 
-export type UpgradeId = 'thermo' | 'raincover' | 'mount' | 'battery' | 'sign';
+export type UpgradeId = 'thermo' | 'raincover' | 'mount' | 'battery' | 'sign' | 'cards' | 'ebike';
 
 export const UPGRADES: UpgradeDef[] = [
   { id: 'raincover', name: '防水雨罩', price: 40, desc: '下雨天餐箱不进水，雨里不再额外掉温。', flavor: '老孙说，雨罩要买厚一点的，薄的一年就脆。' },
@@ -46,6 +46,8 @@ export const UPGRADES: UpgradeDef[] = [
   { id: 'thermo', name: '加厚保温箱', price: 70, desc: '路上掉温慢四成，绕一点路也还是热的。', flavor: '箱盖内侧贴着老周写的四个字：趁热送到。' },
   { id: 'battery', name: '备用电池', price: 90, desc: '每位骑手每天多跑一单不累。', flavor: '换电柜前排队的时间，终于可以拿来喝口水。' },
   { id: 'sign', name: '新门头招牌', price: 120, desc: '站点更显眼，每一班墙上多一张单。', flavor: '何姨路过时抬头看了半天：「这字写得精神。」' },
+  { id: 'cards', name: '手写感谢卡', price: 150, desc: '顾客的心意达成时，小费再多 ¥3。', flavor: '老孙一笔一画写了五十张，说字丑一点也算诚意。' },
+  { id: 'ebike', name: '长续航电动车', price: 220, desc: '跨区的单不再多花路上的时间。', flavor: '大刘绕着新车转了三圈，最后只说了一句：「稳。」' },
 ];
 
 export const UPGRADE: Record<UpgradeId, UpgradeDef> = Object.fromEntries(UPGRADES.map((u) => [u.id, u])) as Record<UpgradeId, UpgradeDef>;
@@ -62,12 +64,55 @@ export function qualityLossPerMinute(opts: { thermo: boolean; tired: boolean }):
   return rate;
 }
 
+/** 顾客心意：每单一个小期待，决定这一单该赶时间、求稳，还是多说两句话。 */
+export type WishId = 'fast' | 'steady' | 'warm';
+
+export interface WishDef {
+  name: string;
+  desc: string;
+  missed: string;
+}
+
+export const WISH: Record<WishId, WishDef> = {
+  fast: { name: '想早点拿到', desc: '送到时状态保持在 75 以上', missed: '路上耽搁得久了些' },
+  steady: { name: '想要稳妥', desc: '一点没洒，用心攒到 2', missed: '还可以再仔细一点' },
+  warm: { name: '想听句暖心话', desc: '这一单攒下 10 点暖意', missed: '话说得少了些' },
+};
+export const WISH_TIP = 5;
+export const WISH_WARMTH = 2;
+
+export interface WishInput { quality: number; care: number; spilled: boolean; warmth: number }
+
+export function wishMet(id: WishId, x: WishInput): boolean {
+  if (id === 'fast') return x.quality >= 75;
+  if (id === 'steady') return !x.spilled && x.care >= 2;
+  return x.warmth >= 10;
+}
+
+/** 远近：一单横跨几个片区（算上站点所在的老街）。越远配送费越高，路上也越久。 */
+export type Distance = 'near' | 'mid' | 'far';
+export const DISTANCE: Record<Distance, { name: string; pay: number; minutes: number }> = {
+  near: { name: '就在附近', pay: 0, minutes: 0 },
+  mid: { name: '跨一个片区', pay: 2, minutes: 1 },
+  far: { name: '跨两个片区', pay: 5, minutes: 3 },
+};
+
+/** 连着拿五星，从第二单起小费多一点，封顶 ¥4。四星不加也不断，三星及以下重新数。 */
+export function nextStreak(streak: number, stars: number): number {
+  return stars >= 5 ? streak + 1 : stars === 4 ? streak : 0;
+}
+export function streakTip(streak: number, stars: number): number {
+  return stars >= 5 ? Math.min(4, Math.max(0, streak - 1)) : 0;
+}
+
 export interface Rating {
   stars: number;
   pay: number;
   tip: number;
   quality: number;
   spilled: boolean;
+  /** 这一单的心意有没有达成；没有心意的旧订单不写。 */
+  wish?: boolean;
   line: string;
 }
 
@@ -97,7 +142,7 @@ export function qualityLabel(q: number, kind: 'hot' | 'item' = 'hot'): string {
   return '不太好了';
 }
 
-export type GoalId = 'stars3' | 'special2' | 'regular' | 'nospill' | 'rain' | 'districts3' | 'warm10';
+export type GoalId = 'stars3' | 'special2' | 'regular' | 'nospill' | 'rain' | 'districts3' | 'warm10' | 'wish3';
 
 export interface GoalDef {
   id: GoalId;
@@ -111,10 +156,11 @@ export const GOALS: GoalDef[] = [
   { id: 'stars3', title: '三个五星', desc: '今天拿到 3 个五星好评。', reward: 25 },
   { id: 'special2', title: '急件能手', desc: '今天送完 2 单特别急件。', reward: 25 },
   { id: 'regular', title: '看看老熟人', desc: '今天给一位熟客送一单。', reward: 20 },
-  { id: 'nospill', title: '一滴不洒', desc: '今天送满 3 单，一单都没洒。', reward: 20 },
+  { id: 'nospill', title: '一滴不洒', desc: '今天送满 4 单，一单都没洒。', reward: 20 },
   { id: 'rain', title: '雨里也送到', desc: '下雨的那一班送达一单。', reward: 20, needsRain: true },
   { id: 'districts3', title: '跑遍临江', desc: '今天去过 3 个不同片区。', reward: 25 },
-  { id: 'warm10', title: '暖心的一天', desc: '今天攒下 10 点暖意。', reward: 20 },
+  { id: 'warm10', title: '暖心的一天', desc: '今天攒下 50 点暖意。', reward: 20 },
+  { id: 'wish3', title: '懂你的心意', desc: '今天达成 3 位顾客的心意。', reward: 25 },
 ];
 
 export const GOAL: Record<GoalId, GoalDef> = Object.fromEntries(GOALS.map((g) => [g.id, g])) as Record<GoalId, GoalDef>;
@@ -133,6 +179,7 @@ export interface GoalProgress {
   rainDeliveries: number;
   districts: number;
   warmth: number;
+  wishes: number;
 }
 
 export function goalProgress(id: GoalId, p: GoalProgress): { now: number; need: number } {
@@ -140,10 +187,11 @@ export function goalProgress(id: GoalId, p: GoalProgress): { now: number; need: 
     case 'stars3': return { now: p.stars5, need: 3 };
     case 'special2': return { now: p.specials, need: 2 };
     case 'regular': return { now: p.regulars, need: 1 };
-    case 'nospill': return { now: p.spills ? 0 : p.delivered, need: 3 };
+    case 'nospill': return { now: p.spills ? 0 : p.delivered, need: 4 };
     case 'rain': return { now: p.rainDeliveries, need: 1 };
     case 'districts3': return { now: p.districts, need: 3 };
-    case 'warm10': return { now: p.warmth, need: 10 };
+    case 'warm10': return { now: p.warmth, need: 50 };
+    case 'wish3': return { now: p.wishes, need: 3 };
   }
 }
 
@@ -169,6 +217,11 @@ export const JOURNEY_ENDINGS: Record<string, EndingDef> = {
     title: '慢慢熟起来的街',
     text: '有好几扇门，现在不用看门牌也认得了。有人会提前把门开好，有人会在备注里写「还是你来吗」。老街不大，熟起来的人多了，就像多了几盏灯。',
   },
+  understood: {
+    id: 'understood',
+    title: '懂得每一扇门',
+    text: '赶时间的人，你没让他多等；怕洒的那碗汤，你一路端得平平的；想说说话的人，你也停下来听了。老周翻着手账说，送餐送到最后，送的是「我知道你要什么」。',
+  },
   renewed: {
     id: 'renewed',
     title: '小站焕然一新',
@@ -193,13 +246,15 @@ export interface EndingInput {
   familiarRegulars: number;
   upgrades: number;
   money: number;
+  wishes: number;
 }
 
 export function pickEnding(x: EndingInput): EndingDef {
-  if (x.familiarRegulars >= 2) return JOURNEY_ENDINGS.familiar;
+  if (x.familiarRegulars >= 3) return JOURNEY_ENDINGS.familiar;
+  if (x.delivered >= 15 && x.wishes / x.delivered >= 0.75) return JOURNEY_ENDINGS.understood;
   if (x.delivered >= 20 && x.avgStars >= 4.6) return JOURNEY_ENDINGS.five_star;
   if (x.delivered >= 10 && x.warmth / x.delivered >= 13) return JOURNEY_ENDINGS.remembered;
-  if (x.upgrades >= 4) return JOURNEY_ENDINGS.renewed;
+  if (x.upgrades >= 6) return JOURNEY_ENDINGS.renewed;
   if (x.money >= 300) return JOURNEY_ENDINGS.saved;
   return JOURNEY_ENDINGS.steady;
 }
