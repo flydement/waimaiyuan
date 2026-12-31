@@ -2,7 +2,7 @@ import type { BuildingDef, Character, MerchantDef } from './types';
 import type { CustomerPhotoId, CustomerSceneId } from './cast';
 
 export type OrderKind = 'food' | 'special';
-export type OrderTag = '热饭外送' | '鲜花急送' | '隐私闪送' | '急件跑腿' | '深夜救急' | '求婚急送' | '夜班暖心' | '驻唱急件' | '萌宠救急' | '考研加油' | '生日惊喜';
+export type OrderTag = '热饭外送' | '饮品外送' | '轻食外送' | '便利跑腿' | '甜品外送' | '鲜花急送' | '隐私闪送' | '急件跑腿' | '深夜救急' | '求婚急送' | '夜班暖心' | '驻唱急件' | '萌宠救急' | '考研加油' | '生日惊喜';
 
 export interface ErrandTalk {
   title: string;

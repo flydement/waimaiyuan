@@ -160,16 +160,19 @@ const HOME_NAMES = {
   villa: ['顾女士', '沈小姐', '林太太', '江女士'],
 } as const;
 
-const NOTES = [
-  '汤洒了不好交代，袋子请再扎紧一点。',
+const NOTES_ANY = [
   '孩子刚睡，到了请轻按门铃。',
   '放门口就好，家里有人，但手不方便。',
-  '少冰，谢谢，今天嗓子不舒服。',
-  '多给一双筷子，家里来了客人。',
   '到了打电话，门禁有点严。',
-  '不要香菜，其他随意。',
-  '趁热就好，不着急，慢慢来。',
 ];
+/** 备注跟店里卖的东西对得上：奶茶店不会收到「不要香菜」，粥铺不会收到「少冰」。 */
+const NOTES_BY_SHOP: Partial<Record<ShopSceneId, string[]>> = {
+  shop_noodle: ['汤洒了不好交代，袋子请再扎紧一点。', '多给一双筷子，家里来了客人。', '不要香菜，其他随意。', '趁热就好，不着急，慢慢来。'],
+  shop_bbq: ['少放辣，孩子也要吃。', '多给几张纸巾，吃串手会油。', '趁热就好，不着急，慢慢来。'],
+  shop_tea: ['少冰，谢谢，今天嗓子不舒服。', '吸管多给一根，两个人喝。', '杯子别倒着放，怕漏。'],
+  shop_bakery: ['酱汁分开放，我自己拌。', '餐具不用了，环保一点。', '咖啡别晃，怕洒在盒子上。'],
+  shop_mart: ['冰的那袋别压着。', '东西有点多，麻烦提上楼。', '找零不用了，谢谢。'],
+};
 
 export function rand(s: JourneyState): number {
   let t = (s.rng = (s.rng + 0x6d2b79f5) | 0);
@@ -418,18 +421,22 @@ function foodOrder(s: JourneyState, period: Period, shop: ShopSceneId, home: Cus
     merchantId: m.id,
     buildingId: b.id,
     dish: regularId ? REGULAR[regularId].order : pick(s, m.dishes),
-    note: rand(s) < 0.18 ? '麻烦在包装袋上画一只小猫！' : pick(s, NOTES),
+    note: rand(s) < 0.18 ? '麻烦在包装袋上画一只小猫！' : pick(s, [...NOTES_ANY, ...(NOTES_BY_SHOP[shopSceneOf(m.id)] ?? [])]),
     customer: regularId ? (arc?.displayName ?? REGULAR[regularId].name) : pickCustomerName(s, b.id, photo as CustomerPhotoId),
     customerPhotoId: photo,
     room: `${1 + Math.floor(rand(s) * Math.max(1, b.floors))}0${1 + Math.floor(rand(s) * 6)}`,
     regularId,
     period,
     kind: 'food',
-    tag: '热饭外送',
+    tag: m.id === 'm_bento' ? '热饭外送' : FOOD_TAG[shopSceneOf(m.id)] ?? '热饭外送',
     quality: 100,
     care: 0,
   };
 }
+
+const FOOD_TAG: Partial<Record<ShopSceneId, OrderTag>> = {
+  shop_noodle: '热饭外送', shop_bbq: '热饭外送', shop_tea: '饮品外送', shop_bakery: '轻食外送', shop_mart: '便利跑腿', shop_cake: '甜品外送',
+};
 
 const MALE_PHOTOS = ['customer_office', 'customer_couple', 'customer_groom', 'customer_guard', 'customer_singer', 'owner_bbq', 'owner_chef', 'owner_pet', 'owner_pharmacist'];
 const FEMALE_MARKS = ['小姐', '女士', '姐', '太太', '奶奶', '阿婆', '婆婆', '妈妈', '阿姨'];
@@ -859,7 +866,9 @@ function customerTalk(s: JourneyState): { title: string; text: string; choices: 
 
 function homeBeat(s: JourneyState): Beat {
   const o = s.current!;
-  const talk = customerTalk(s);
+  const raw = customerTalk(s);
+  const generic = !o.storyId && !o.regularId && !orderIsHotFood(o);
+  const talk = generic ? { title: raw.title, text: coolText(raw.text), choices: coolChoices(raw.choices) } : raw;
   return {
     stage: 'home',
     scene: customerSceneOf(o.buildingId),
@@ -882,6 +891,8 @@ function eventMatches(s: JourneyState, ev: JourneyEvent, stage: JourneyEventStag
   if (ev.shopScenes && !ev.shopScenes.includes(shopSceneOf(o.merchantId))) return false;
   if (ev.customerScenes && !ev.customerScenes.includes(customerSceneOf(o.buildingId))) return false;
   if (ev.customerPhotos && !(ev.customerPhotos as string[]).includes(o.customerPhotoId)) return false;
+  // 居家小区一进门就是老张的门岗，不再接一段同样是老张的登记事件。
+  if (stage === 'community' && ev.speaker === 'guard' && isResidentialScene(customerSceneOf(o.buildingId))) return false;
   if (ev.periods && (s.period === 'noon' || s.period === 'evening') && !ev.periods.includes(s.period)) return false;
   if (ev.weather && !ev.weather.includes(currentWeather(s))) return false;
   if (ev.noteIncludes && !o.note.includes(ev.noteIncludes)) return false;
@@ -943,8 +954,11 @@ function eventBeat(s: JourneyState, ev: JourneyEvent): Beat {
     speakerName,
     speakerRole,
     title: ev.title,
-    text: fill(s, ev.text),
-    choices: ev.choices.map((c) => ({ ...c, label: fill(s, c.label), result: fill(s, c.result), note: c.note ? fill(s, c.note) : c.note })),
+    text: orderIsHotFood(o) ? fill(s, ev.text) : coolText(fill(s, ev.text)),
+    choices: (() => {
+      const cs = ev.choices.map((c) => ({ ...c, label: fill(s, c.label), result: fill(s, c.result), note: c.note ? fill(s, c.note) : c.note }));
+      return orderIsHotFood(o) ? cs : coolChoices(cs);
+    })(),
     leftId: r.photoId,
     rightId,
     eventTag: ev.tag,
@@ -1235,7 +1249,20 @@ export function stageIndex(stage: Stage): number {
 export function orderIsHotFood(order: JourneyOrder): boolean {
   if (order.kind !== 'food') return false;
   const scene = shopSceneOf(order.merchantId);
-  return scene === 'shop_noodle' || scene === 'shop_bbq';
+  return scene === 'shop_noodle' || scene === 'shop_bbq' || order.merchantId === 'm_bento';
+}
+
+const COOL_WORDS: Array<[string, string]> = [
+  ['还热不热', '还好不好'], ['亲手递热饭', '亲手递上'], ['递上热饭', '递上餐'], ['热饭', '餐'], ['趁热吃', '早点吃'], ['趁热', '趁新鲜'],
+  ['还热着的', '完好的'], ['还热着', '还新鲜'], ['还热乎', '还新鲜'], ['热乎的', '新鲜的'], ['还烫手的', '刚做好的'],
+  ['小心烫', '慢慢吃'], ['餐还是热的', '餐还好好的'], ['温度也还在', '东西也完好'],
+];
+/** 通用事件写的是热饭；送饮品、沙拉、花束和药品时换成不带温度的说法。 */
+function coolText(text: string): string {
+  return COOL_WORDS.reduce((t, [a, b]) => t.replaceAll(a, b), text);
+}
+function coolChoices(choices: Choice[]): Choice[] {
+  return choices.map((c) => ({ ...c, label: coolText(c.label), result: coolText(c.result), note: c.note ? coolText(c.note) : c.note }));
 }
 
 const CAREFUL_WORDS = /核对|确认|护|封|放稳|稳稳|按备注|单独|托/;
