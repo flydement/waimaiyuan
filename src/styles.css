@@ -51,7 +51,7 @@ button:disabled { cursor: not-allowed; }
   box-shadow: 0 3px 0 #8d6414, 2px 4px 0 rgba(42, 34, 28, 0.35);
   transition: transform 0.08s ease, filter 0.12s ease, box-shadow 0.08s ease;
 }
-.px-btn:hover:not(:disabled) { filter: brightness(1.05); transform: translateY(-1px); }
+@media (hover: hover) { .px-btn:hover:not(:disabled) { filter: brightness(1.05); transform: translateY(-1px); } }
 .px-btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #8d6414; }
 .px-btn.ghost { background: linear-gradient(#f6edd8, #eadcbd); box-shadow: 0 3px 0 #b7a57e, 2px 4px 0 rgba(42, 34, 28, 0.2); }
 .px-btn.on { background: linear-gradient(#b6e3b4, #8ed08f); box-shadow: 0 3px 0 #3f7d48, 2px 4px 0 rgba(42, 34, 28, 0.2); }
@@ -117,6 +117,7 @@ button:disabled { cursor: not-allowed; }
   font-family: var(--hand); font-size: 22px; text-align: center; width: 200px;
   border: 0; border-bottom: 2.5px solid var(--ink); background: transparent; padding: 4px; outline: none;
 }
+.title-card input:focus-visible { border-bottom-color: var(--yellow-deep); background: rgba(240, 180, 41, 0.12); }
 .title-card .row { display: flex; gap: 14px; justify-content: center; margin-top: 18px; flex-wrap: wrap; }
 .title-card .credit { margin-top: 16px; font-size: 13px; color: var(--muted); font-family: var(--ui); line-height: 1.6; }
 

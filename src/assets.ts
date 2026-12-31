@@ -51,3 +51,16 @@ export type SceneId =
 export function sceneUrl(id: SceneId): string {
   return assetUrl(`assets/scenes/scene_${id}.webp`);
 }
+
+const preloaded = new Set<string>();
+/** 提前下载接下来会用到的图，换场景时背景和立绘不会空一下再出来。 */
+export function preloadImages(urls: (string | null | undefined)[]): void {
+  if (typeof Image === 'undefined') return;
+  for (const url of urls) {
+    if (!url || preloaded.has(url)) continue;
+    preloaded.add(url);
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+  }
+}

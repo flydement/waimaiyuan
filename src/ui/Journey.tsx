@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
-import { journeyBuilding, journeyMerchant } from '../engine/cast';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { journeyBuilding, journeyMerchant, ownerPhotoOf } from '../engine/cast';
 import { ALBUM_PEOPLE, albumPersonOf } from '../engine/album';
 import {
-  JOURNEY_DAYS, JOURNEY_SAVE, acceptOrder, choose, closeDay, continueBeat, currentWeather, deserializeJourney,
-  nextJourneyDay, openStation, riderOf, selectRider, serializeJourney, stageIndex, todayOrders, weatherLabel, weekday,
+  JOURNEY_DAYS, JOURNEY_SAVE, acceptOrder, choose, closeDay, communityScene, continueBeat, currentWeather, deserializeJourney,
+  nextJourneyDay, openStation, orderCustomerScene, orderShopScene, riderOf, selectRider, serializeJourney, stageIndex,
+  streetScene, todayOrders, weatherLabel, weekday,
   type JourneyState,
 } from '../engine/journey';
-import { sceneUrl } from '../assets';
+import { portraitUrl, preloadImages, sceneUrl } from '../assets';
 import { PhotoPortrait } from '../render/PhotoPortrait';
 import { sfx } from './audio';
 
@@ -34,11 +35,33 @@ export function Journey({ initial, onExit }: { initial: JourneyState; onExit: ()
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
+      // 图鉴开着、按住不放、正在输入法选字，或者焦点在按钮/输入框上（按钮自己会响应），都不抢这个按键。
+      if (albumOpen || e.repeat || e.isComposing) return;
+      if (e.target instanceof Element && e.target.closest('button, a, input, textarea, select, [role="dialog"]')) return;
       if (s.pendingResult) { e.preventDefault(); sfx('click'); save(continueBeat(s)); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [s]);
+  }, [s, albumOpen]);
+
+  // 站点挑单时，先把这一班要骑的街景下好；接单后，把店里、小区、门口的场景和老板、顾客立绘一起下好。
+  const orderKey = s.stage === 'station' ? s.orders.map((o) => o.id).join() : s.current?.id ?? '';
+  useEffect(() => {
+    if (s.stage === 'station') {
+      preloadImages(s.orders.map((o) => sceneUrl(streetScene(o.period, currentWeather({ ...s, period: o.period })))));
+      return;
+    }
+    const o = s.current;
+    if (!o) return;
+    preloadImages([
+      sceneUrl(orderShopScene(o)),
+      sceneUrl(communityScene(o.buildingId)),
+      sceneUrl(orderCustomerScene(o)),
+      portraitUrl(ownerPhotoOf(o.merchantId)),
+      portraitUrl(o.customerPhotoId),
+    ]);
+    // 只在换单或换班时重新预载。
+  }, [s.stage === 'station', orderKey]);
 
   return (
     <div className="journey">
@@ -53,7 +76,7 @@ export function Journey({ initial, onExit }: { initial: JourneyState; onExit: ()
         </div>
         <ol className="stage-bar" aria-label="配送进度">
           {STAGES.map(([id, label], i) => (
-            <li key={id} className={s.stage === id ? 'on' : currentStage > i ? 'done' : ''}>{label}</li>
+            <li key={id} className={s.stage === id ? 'on' : currentStage > i ? 'done' : ''} aria-current={s.stage === id ? 'step' : undefined}>{label}</li>
           ))}
         </ol>
         <div className="journey-meta">暖意 {s.warmth} · 今日送达 {todayOrders(s)} 单</div>
@@ -78,7 +101,7 @@ export function Journey({ initial, onExit }: { initial: JourneyState; onExit: ()
         />
       )}
       {s.stage === 'journal' && <Journal s={s} onNext={() => save(nextJourneyDay(s))} onAlbum={() => setAlbumOpen(true)} />}
-      {s.stage === 'ending' && <Ending s={s} onAgain={() => { localStorage.removeItem(JOURNEY_SAVE); onExit(); }} />}
+      {s.stage === 'ending' && <Ending s={s} onAgain={() => { try { localStorage.removeItem(JOURNEY_SAVE); } catch { /* 删不掉就算了 */ } onExit(); }} />}
       {albumOpen && <AlbumPanel s={s} onClose={() => setAlbumOpen(false)} />}
       <div className="journey-rider-chip">
         <PhotoPortrait id={rider.photoId} name={rider.name} size={42} />
@@ -139,7 +162,7 @@ function Station({ s, onRider, onAccept, onStart, onClose }: {
         <>
           <div className="rider-pick">
             {s.riders.map((r) => (
-              <button key={r.id} className={s.riderId === r.id ? 'on' : ''} onClick={() => onRider(r.id)}>
+              <button key={r.id} className={s.riderId === r.id ? 'on' : ''} aria-pressed={s.riderId === r.id} onClick={() => onRider(r.id)}>
                 <PhotoPortrait id={r.photoId} name={r.name} size={64} />
                 <span>{r.name}</span>
               </button>
@@ -201,8 +224,8 @@ function BeatView({ s, onChoose, onContinue }: { s: JourneyState; onChoose: (i: 
           )}
           {s.pendingResult && (
             <>
-              <div className="result-note">{s.pendingResult}</div>
-              <button className="warm-btn" onClick={onContinue}>继续</button>
+              <div className="result-note" role="status">{s.pendingResult}</div>
+              <button className="warm-btn" autoFocus onClick={onContinue}>继续</button>
             </>
           )}
         </div>
@@ -213,6 +236,7 @@ function BeatView({ s, onChoose, onContinue }: { s: JourneyState; onChoose: (i: 
 
 function Journal({ s, onNext, onAlbum }: { s: JourneyState; onNext: () => void; onAlbum: () => void }) {
   const moments = useMemo(() => s.today.map((x) => x.moment), [s.today]);
+  const entries = useMemo(() => grouped(s.today), [s.today]);
   return (
     <div className="journey-panel journal-panel">
       <div className="beat-head">
@@ -224,7 +248,7 @@ function Journal({ s, onNext, onAlbum }: { s: JourneyState; onNext: () => void; 
         </div>
       </div>
       <ul>
-        {grouped(s.today).length ? grouped(s.today).map((e) => <li key={e.orderId}><b>{e.merchant} → {e.building}</b><span>{e.rider} · {e.dish}</span><em>{e.moments.join(' · ')}</em></li>) : <li>今天还没写下新的一页。</li>}
+        {entries.length ? entries.map((e) => <li key={e.orderId}><b>{e.merchant} → {e.building}</b><span>{e.rider} · {e.dish}</span><em>{e.moments.join(' · ')}</em></li>) : <li>今天还没写下新的一页。</li>}
       </ul>
       {moments.length > 0 && <div className="journal-warm">暖心片刻：{moments.slice(-3).join(' · ')}</div>}
       <div className="journal-actions">
@@ -237,8 +261,19 @@ function Journal({ s, onNext, onAlbum }: { s: JourneyState; onNext: () => void; 
 
 function AlbumPanel({ s, onClose }: { s: JourneyState; onClose: () => void }) {
   const unlocked = new Map(s.album.map((x) => [x.id, x]));
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    // 打开时把焦点放到「合上图鉴」，Esc 可以直接合上，合上后焦点回到原来的按钮。
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onCloseRef.current(); } };
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('keydown', onKey); before?.focus(); };
+  }, []);
   return (
-    <div className="album-mask" role="dialog" aria-label="烟火图鉴">
+    <div className="album-mask" role="dialog" aria-modal="true" aria-label="烟火图鉴" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="album-panel">
         <div className="album-head">
           <div>
@@ -246,7 +281,7 @@ function AlbumPanel({ s, onClose }: { s: JourneyState; onClose: () => void }) {
             <h2>城市烟火图鉴</h2>
             <p>已经遇见 {s.album.length} / {ALBUM_PEOPLE.length} 位。老板、顾客和保安大叔都会把故事留在这里。</p>
           </div>
-          <button className="warm-btn ghost" onClick={onClose}>合上图鉴</button>
+          <button ref={closeRef} className="warm-btn ghost" onClick={onClose}>合上图鉴</button>
         </div>
         <div className="album-grid">
           {ALBUM_PEOPLE.map((person) => {

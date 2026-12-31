@@ -239,7 +239,10 @@
   display: grid;
   gap: 4px;
 }
-.order-card:hover, .choice-list button:hover, .rider-pick button:hover { background: #fff1d6; }
+/* 只在有鼠标的设备上做悬停高亮：手机点完后手指停留的位置不会让下一屏的选项看起来像已选中。 */
+@media (hover: hover) {
+  .order-card:hover, .choice-list button:hover, .rider-pick button:hover { background: #fff1d6; }
+}
 .order-card b { font-size: 15px; color: #3a2a22; }
 .order-card em, .order-card small { color: #6a5344; font-style: normal; }
 .order-card.special { border-color: rgba(201, 132, 42, 0.45); background: #fff6e8; }
@@ -382,6 +385,9 @@
   .journey-hud { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
   .stage-bar { width: 100%; overflow-x: auto; }
   .scene-caption { top: auto; bottom: 10px; right: 12px; }
+  /* 手机上站点和手账面板会盖到底部，场景名会压在面板上，这两页面板里已经写明了地点。 */
+  .journey:has(.station-panel) .scene-caption,
+  .journey:has(.journal-panel) .scene-caption { display: none; }
   .order-slip { top: 108px; left: 12px; right: 12px; width: auto; transform: none; }
   .beat-head { grid-template-columns: 72px 1fr; justify-items: start; text-align: left; }
   .station-panel .photo, .journal-panel .photo { width: 72px !important; height: 96px !important; }

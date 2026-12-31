@@ -8,8 +8,9 @@ import { sfx } from './ui/audio';
 export function App() {
   const [game, setGame] = useState<JourneyState | null>(null);
   const [key, setKey] = useState(0);
-  const saved = loadJourney();
-  if (game) return <Journey key={key} initial={game} onExit={() => setGame(null)} />;
+  // 存档只在进标题页时读一次，不必每次重新渲染都解析 localStorage。
+  const [saved, setSaved] = useState(loadJourney);
+  if (game) return <Journey key={key} initial={game} onExit={() => { setSaved(loadJourney()); setGame(null); }} />;
   return (
     <div className="title-screen photo-title" style={{ backgroundImage: `url(${sceneUrl('station')})` }}>
       <Title
